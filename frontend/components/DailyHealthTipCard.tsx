@@ -1,54 +1,64 @@
-import { useState, useEffect } from "react"
-import { Sparkles } from "lucide-react"
+"use client"
+
+import { useCallback, useState, useEffect } from "react"
+import { Lightbulb, RefreshCw } from "lucide-react"
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
+import { SkeletonLines } from "@/components/ui/skeleton-lines"
+import { cn } from "@/lib/utils"
 
 export default function DailyHealthTipCard() {
   const [tip, setTip] = useState("")
   const [source, setSource] = useState("")
   const [loading, setLoading] = useState(true)
 
-  useEffect(() => {
-    const fetchTip = async () => {
-      try {
-        const res = await fetch("http://localhost:8000/api/tips/daily")
-        const data = await res.json()
-        setTip(data.tip)
-        setSource(data.source)
-      } catch (err) {
-        setTip("Stay hydrated and take regular breaks.")
-        setSource("Fallback")
-      } finally {
-        setLoading(false)
-      }
+  const fetchTip = useCallback(async () => {
+    setLoading(true)
+    try {
+      const res = await fetch("http://localhost:8000/api/tips/daily")
+      if (!res.ok) throw new Error(`Server error: ${res.status}`)
+      const data = await res.json()
+      setTip(data.tip)
+      setSource(data.source)
+    } catch (err) {
+      setTip("Stay hydrated and take regular breaks.")
+      setSource("Fallback")
+    } finally {
+      setLoading(false)
     }
-
-    fetchTip()
   }, [])
 
+  useEffect(() => {
+    fetchTip()
+  }, [fetchTip])
+
   return (
-    <Card className="shadow-lg bg-gradient-to-br from-green-50 to-emerald-50 dark:from-green-900/20 dark:to-emerald-900/20 border-green-200 dark:border-green-800">
-      <CardHeader>
-        <CardTitle className="flex items-center space-x-2 text-green-800 dark:text-green-200">
-          <Sparkles className="w-5 h-5" />
-          <span>Daily Health Tip</span>
+    <Card className="border-primary/20 bg-primary/5">
+      <CardHeader className="flex-row items-center justify-between space-y-0 pb-3 sm:pb-3">
+        <CardTitle className="flex items-center gap-2">
+          <Lightbulb className="h-[18px] w-[18px] text-primary" />
+          Daily health tip
         </CardTitle>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-8 w-8"
+          onClick={fetchTip}
+          disabled={loading}
+          aria-label="Show another tip"
+          title="Show another tip"
+        >
+          <RefreshCw className={cn(loading && "animate-spin")} />
+        </Button>
       </CardHeader>
       <CardContent>
-        {loading ? (
-          <p className="text-sm text-green-700 dark:text-green-300">Loading...</p>
+        {loading && !tip ? (
+          <SkeletonLines label="Loading tip" />
         ) : (
-          <>
-            <p className="text-sm text-green-700 dark:text-green-300 mb-2">"{tip}"</p>
-            <p className="text-xs text-green-500 dark:text-green-400 mb-4">— {source}</p>
-            <Button
-              size="sm"
-              className="bg-green-600 hover:bg-green-700 text-white"
-              onClick={() => window.location.reload()}
-            >
-              More Tips
-            </Button>
-          </>
+          <figure aria-live="polite">
+            <blockquote className="text-sm leading-relaxed">{tip}</blockquote>
+            <figcaption className="mt-2 text-xs text-muted-foreground">Source: {source}</figcaption>
+          </figure>
         )}
       </CardContent>
     </Card>

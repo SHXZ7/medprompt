@@ -17,6 +17,7 @@ app.add_middleware(
 
 # Routes
 app.include_router(openrouter.router, prefix="/openrouter")
+app.include_router(openrouter.router, prefix="/groq")
 app.include_router(ml.router, prefix="/ml")
 app.include_router(tips.router)
 

@@ -1,81 +1,122 @@
 "use client"
 
-import { useState } from "react"
+import { useState, type ChangeEvent, type FormEvent } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { AlertCircle, Activity, Heart, Sparkles, CheckCircle } from "lucide-react"
+import { ErrorAlert } from "@/components/ui/alert"
+import { EmptyState } from "@/components/ui/empty-state"
+import { SkeletonLines } from "@/components/ui/skeleton-lines"
+import { Markdown } from "@/components/markdown"
+import { RiskGauge } from "@/components/risk-gauge"
+import { CalendarDays, Gauge, Lightbulb, Loader2, RotateCcw, Sparkles } from "lucide-react"
 import { PageWrapper } from "@/components/page-wrapper"
-import Calendar from "react-calendar"
-import "react-calendar/dist/Calendar.css"
-import { Badge } from "@/components/ui/badge"
+import { cn } from "@/lib/utils"
+
+const emptyForm = {
+  Pregnancies: "",
+  Glucose: "",
+  BloodPressure: "",
+  SkinThickness: "",
+  Insulin: "",
+  BMI: "",
+  DiabetesPedigreeFunction: "",
+  Age: "",
+}
+
+type FieldName = keyof typeof emptyForm
+
+interface Field {
+  name: FieldName
+  label: string
+  unit?: string
+  placeholder: string
+  step?: string
+}
+
+const sections: { title: string; fields: Field[] }[] = [
+  {
+    title: "About you",
+    fields: [
+      { name: "Age", label: "Age", unit: "years", placeholder: "e.g. 45" },
+      { name: "Pregnancies", label: "Pregnancies", placeholder: "e.g. 0" },
+      {
+        name: "DiabetesPedigreeFunction",
+        label: "Diabetes pedigree function",
+        placeholder: "e.g. 0.35",
+        step: "0.01",
+      },
+    ],
+  },
+  {
+    title: "Body measurements",
+    fields: [
+      { name: "BMI", label: "BMI", unit: "kg/m²", placeholder: "e.g. 24.5", step: "0.1" },
+      { name: "BloodPressure", label: "Blood pressure", unit: "mmHg", placeholder: "e.g. 72" },
+      { name: "SkinThickness", label: "Skin thickness", unit: "mm", placeholder: "e.g. 20" },
+    ],
+  },
+  {
+    title: "Blood work",
+    fields: [
+      { name: "Glucose", label: "Glucose", unit: "mg/dL", placeholder: "e.g. 110" },
+      { name: "Insulin", label: "Insulin", unit: "μU/mL", placeholder: "e.g. 85" },
+    ],
+  },
+]
+
+type Errors = Partial<Record<FieldName | "api" | "tips" | "plan", string>>
+
+interface PlanDay {
+  date: Date
+  text: string
+}
 
 export default function Assessment() {
-  const [formData, setFormData] = useState({
-    Pregnancies: "",
-    Glucose: "",
-    BloodPressure: "",
-    SkinThickness: "",
-    Insulin: "",
-    BMI: "",
-    DiabetesPedigreeFunction: "",
-    Age: "",
-  })
-
-  const [riskScore, setRiskScore] = useState(null)
+  const [formData, setFormData] = useState(emptyForm)
+  const [riskScore, setRiskScore] = useState<number | null>(null)
   const [loading, setLoading] = useState(false)
-  const [errors, setErrors] = useState({})
-  const [riskLevel, setRiskLevel] = useState("")
-  const [healthTips, setHealthTips] = useState(null)
+  const [errors, setErrors] = useState<Errors>({})
+  const [healthTips, setHealthTips] = useState("")
   const [loadingTips, setLoadingTips] = useState(false)
   const [loadingPlan, setLoadingPlan] = useState(false)
-  const [selectedDate, setSelectedDate] = useState(new Date())
-  const [calendarPlan, setCalendarPlan] = useState({})
+  const [plan, setPlan] = useState<PlanDay[]>([])
+  const [selectedDay, setSelectedDay] = useState(0)
 
   const validateForm = () => {
-    const newErrors = {}
+    const newErrors: Errors = {}
+    const value = (name: FieldName) => Number(formData[name])
 
-    if (formData.Age < 1 || formData.Age > 120) newErrors.Age = "Age must be between 1 and 120"
-    if (formData.BMI < 10 || formData.BMI > 60) newErrors.BMI = "BMI must be between 10 and 60"
-    if (formData.Glucose < 50 || formData.Glucose > 500) newErrors.Glucose = "Glucose must be between 50 and 500"
-    if (formData.BloodPressure < 40 || formData.BloodPressure > 250)
+    if (value("Age") < 1 || value("Age") > 120) newErrors.Age = "Age must be between 1 and 120"
+    if (value("BMI") < 10 || value("BMI") > 60) newErrors.BMI = "BMI must be between 10 and 60"
+    if (value("Glucose") < 50 || value("Glucose") > 500) newErrors.Glucose = "Glucose must be between 50 and 500"
+    if (value("BloodPressure") < 40 || value("BloodPressure") > 250)
       newErrors.BloodPressure = "Blood pressure must be between 40 and 250"
-    if (formData.SkinThickness < 0) newErrors.SkinThickness = "Skin thickness must be a positive number"
-    if (formData.Insulin < 0) newErrors.Insulin = "Insulin must be a positive number"
-    if (formData.Pregnancies < 0) newErrors.Pregnancies = "Pregnancies cannot be negative"
-    if (formData.DiabetesPedigreeFunction < 0) newErrors.DiabetesPedigreeFunction = "DPF must be positive"
+    if (value("SkinThickness") < 0) newErrors.SkinThickness = "Skin thickness must be a positive number"
+    if (value("Insulin") < 0) newErrors.Insulin = "Insulin must be a positive number"
+    if (value("Pregnancies") < 0) newErrors.Pregnancies = "Pregnancies cannot be negative"
+    if (value("DiabetesPedigreeFunction") < 0) newErrors.DiabetesPedigreeFunction = "DPF must be positive"
 
     setErrors(newErrors)
     return Object.keys(newErrors).length === 0
   }
 
-  const getRiskLevel = (score) => {
-    if (score < 0.3) return { level: "Low", color: "text-green-600", bg: "bg-green-50 dark:bg-green-900/20" }
-    if (score < 0.7)
-      return {
-        level: "Moderate",
-        color: "text-yellow-600",
-        bg: "bg-yellow-50 dark:bg-yellow-900/20",
-      }
-    return { level: "High", color: "text-red-600", bg: "bg-red-50 dark:bg-red-900/20" }
-  }
-
-  const handleChange = (e) => {
-    const { name, value } = e.target
-    setFormData({ ...formData, [name]: value })
+  const handleChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const name = e.target.name as FieldName
+    setFormData({ ...formData, [name]: e.target.value })
 
     if (errors[name]) {
       setErrors({ ...errors, [name]: "" })
     }
   }
 
-  const handlePredict = async () => {
+  const handlePredict = async (e: FormEvent) => {
+    e.preventDefault()
     if (!validateForm()) return
 
     setLoading(true)
     setRiskScore(null)
-    setRiskLevel("")
 
     try {
       const res = await fetch("http://localhost:8000/ml/predict", {
@@ -100,7 +141,6 @@ export default function Assessment() {
 
       const data = await res.json()
       setRiskScore(data.risk_score)
-      setRiskLevel(getRiskLevel(data.risk_score))
     } catch (error) {
       console.error("Prediction failed:", error)
       setErrors({
@@ -113,6 +153,7 @@ export default function Assessment() {
 
   const getHealthTips = async () => {
     setLoadingTips(true)
+    setErrors((prev) => ({ ...prev, tips: "" }))
     try {
       const res = await fetch("http://localhost:8000/openrouter/generate-health-tips", {
         method: "POST",
@@ -125,10 +166,12 @@ export default function Assessment() {
           risk_score: riskScore,
         }),
       })
+      if (!res.ok) throw new Error(`Server error: ${res.status}`)
       const data = await res.json()
       setHealthTips(data.tips)
     } catch (err) {
-      alert("Error generating tips")
+      console.error("Health tips failed:", err)
+      setErrors((prev) => ({ ...prev, tips: "Error generating tips. Please try again." }))
     } finally {
       setLoadingTips(false)
     }
@@ -136,6 +179,7 @@ export default function Assessment() {
 
   const generatePlan = async () => {
     setLoadingPlan(true)
+    setErrors((prev) => ({ ...prev, plan: "" }))
     try {
       const res = await fetch("http://localhost:8000/openrouter/generate-plan", {
         method: "POST",
@@ -147,270 +191,208 @@ export default function Assessment() {
           blood_pressure: Number(formData.BloodPressure),
         }),
       })
+      if (!res.ok) throw new Error(`Server error: ${res.status}`)
 
       const data = await res.json()
-      const raw = data.plan
-      const dayBlocks = raw.split(/(?=Day \d+:?)/g).filter(Boolean)
-
+      const raw: string = data.plan
+      // A day starts on its own line, possibly as a heading or bold text. Any intro text is skipped.
+      const dayStart = /^[ \t#>*_]*Day\s+\d+/i
+      const blocks = raw
+        .split(/^(?=[ \t#>*_]*Day\s+\d+)/gim)
+        .map((block) => block.replace(/\n\s*-{3,}\s*$/, "").trim())
+        .filter(Boolean)
+      const days = blocks.filter((block) => dayStart.test(block))
+      const dayBlocks = days.length > 0 ? days : blocks
       const today = new Date()
-      const planMap = {}
 
-      dayBlocks.forEach((block, index) => {
-        const date = new Date(today)
-        date.setDate(date.getDate() + index)
-        planMap[date.toDateString()] = block.trim()
-      })
-
-      setCalendarPlan(planMap)
+      setPlan(
+        dayBlocks.map((block, index) => {
+          const date = new Date(today)
+          date.setDate(date.getDate() + index)
+          return { date, text: block }
+        }),
+      )
+      setSelectedDay(0)
     } catch (err) {
-      alert("Failed to generate plan")
+      console.error("Plan generation failed:", err)
+      setErrors((prev) => ({ ...prev, plan: "Failed to generate plan. Please try again." }))
     } finally {
       setLoadingPlan(false)
     }
   }
 
   const clearForm = () => {
-    setFormData({
-      Pregnancies: "",
-      Glucose: "",
-      BloodPressure: "",
-      SkinThickness: "",
-      Insulin: "",
-      BMI: "",
-      DiabetesPedigreeFunction: "",
-      Age: "",
-    })
+    setFormData(emptyForm)
     setRiskScore(null)
-    setRiskLevel("")
     setErrors({})
+    setHealthTips("")
+    setPlan([])
   }
 
-  const formFields = [
-    { label: "Pregnancies", name: "Pregnancies", type: "number" },
-    { label: "Glucose (mg/dL)", name: "Glucose", type: "number" },
-    { label: "Blood Pressure (mmHg)", name: "BloodPressure", type: "number" },
-    { label: "Skin Thickness (mm)", name: "SkinThickness", type: "number" },
-    { label: "Insulin (μU/mL)", name: "Insulin", type: "number" },
-    { label: "BMI (kg/m²)", name: "BMI", type: "number", step: "0.1" },
-    { label: "Diabetes Pedigree Function", name: "DiabetesPedigreeFunction", type: "number", step: "0.01" },
-    { label: "Age (years)", name: "Age", type: "number" },
-  ]
+  const activeDay = plan[selectedDay]
 
   return (
     <PageWrapper
-      title="Health Risk Assessment"
-      description="Complete your health assessment to get personalized risk predictions and recommendations."
+      title="Health risk assessment"
+      description="Enter your health metrics to get a risk estimate and personalized recommendations."
     >
-      {/* Main content with improved centering */}
-      <div className="w-full max-w-6xl mx-auto space-y-6 lg:space-y-8">
-        <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 lg:gap-8">
-          {/* Assessment Form - takes up more space on larger screens */}
-          <div className="xl:col-span-2">
-            <Card className="shadow-lg h-fit">
-              <CardHeader>
-                <CardTitle className="flex items-center space-x-2">
-                  <Activity className="w-5 h-5 text-blue-600" />
-                  <span>Health Data Input</span>
-                </CardTitle>
-                <CardDescription>Enter your health metrics for accurate risk assessment</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-6">
-                {/* Form grid with better responsive behavior */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 lg:gap-6">
-                  {formFields.map(({ label, name, type, step }, index) => (
-                    <div key={name} className="space-y-3 group">
-                      <Label
-                        htmlFor={name}
-                        className="text-sm font-semibold text-gray-700 dark:text-gray-300 flex items-center space-x-2"
-                      >
-                        <span>{label}</span>
-                        {name === "Glucose" && (
-                          <Badge variant="secondary" className="text-xs">
-                            mg/dL
-                          </Badge>
-                        )}
-                        {name === "BMI" && (
-                          <Badge variant="secondary" className="text-xs">
-                            kg/m²
-                          </Badge>
-                        )}
-                      </Label>
-                      <div className="relative">
-                        <Input
-                          id={name}
-                          type={type}
-                          step={step || "1"}
-                          name={name}
-                          placeholder={`Enter ${label.toLowerCase()}`}
-                          value={formData[name]}
-                          onChange={handleChange}
-                          className={`transition-all duration-200 ${
-                            errors[name]
-                              ? "border-red-500 bg-red-50 dark:bg-red-900/20 focus:ring-red-500"
-                              : "border-gray-200 dark:border-gray-700 focus:ring-blue-500 group-hover:border-gray-300 dark:group-hover:border-gray-600"
-                          }`}
-                        />
-                        {formData[name] && !errors[name] && (
-                          <CheckCircle className="absolute right-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-green-500" />
-                        )}
-                      </div>
-                      {errors[name] && (
-                        <p className="text-red-500 text-xs flex items-center space-x-1 animate-shake">
-                          <AlertCircle className="h-3 w-3 flex-shrink-0" />
-                          <span>{errors[name]}</span>
-                        </p>
-                      )}
+      <div className="space-y-6">
+        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-5">
+          <Card className="lg:col-span-3">
+            <form onSubmit={handlePredict} noValidate>
+              <CardContent className="space-y-7 pt-5 sm:pt-6">
+                {sections.map((section) => (
+                  <fieldset key={section.title}>
+                    <legend className="mb-3 text-sm font-semibold">{section.title}</legend>
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      {section.fields.map(({ name, label, unit, placeholder, step }) => (
+                        <div key={name} className="space-y-1.5">
+                          <Label htmlFor={name} className="text-muted-foreground">
+                            {label}
+                          </Label>
+                          <div className="relative">
+                            <Input
+                              id={name}
+                              name={name}
+                              type="number"
+                              inputMode="decimal"
+                              step={step || "1"}
+                              placeholder={placeholder}
+                              value={formData[name]}
+                              onChange={handleChange}
+                              aria-invalid={Boolean(errors[name])}
+                              aria-describedby={errors[name] ? `${name}-error` : undefined}
+                              className={cn(unit && "pr-16")}
+                            />
+                            {unit && (
+                              <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs text-muted-foreground">
+                                {unit}
+                              </span>
+                            )}
+                          </div>
+                          {errors[name] && (
+                            <p id={`${name}-error`} className="text-xs text-destructive">
+                              {errors[name]}
+                            </p>
+                          )}
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
+                  </fieldset>
+                ))}
 
-                {/* Action buttons with better responsive layout */}
-                <div className="flex flex-col sm:flex-row gap-4 pt-6">
-                  <Button
-                    onClick={handlePredict}
-                    disabled={loading}
-                    className="bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-700 hover:to-purple-700 text-white shadow-lg hover:shadow-xl transition-all duration-300 px-6 lg:px-8 flex-1 sm:flex-none"
-                    size="lg"
-                  >
-                    {loading ? (
-                      <>
-                        <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
-                        Analyzing...
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="w-4 h-4 mr-2" />
-                        Predict Risk Score
-                      </>
-                    )}
+                <ErrorAlert message={errors.api ?? ""} />
+
+                <div className="flex flex-col-reverse gap-3 border-t pt-5 sm:flex-row sm:justify-end">
+                  <Button variant="ghost" onClick={clearForm}>
+                    <RotateCcw />
+                    Clear form
                   </Button>
-                  <Button
-                    variant="outline"
-                    onClick={clearForm}
-                    size="lg"
-                    className="px-6 lg:px-8 bg-transparent flex-1 sm:flex-none"
-                  >
-                    Clear Form
+                  <Button type="submit" disabled={loading}>
+                    {loading ? <Loader2 className="animate-spin" /> : <Sparkles />}
+                    {loading ? "Analyzing..." : "Predict risk score"}
                   </Button>
                 </div>
-
-                {errors.api && (
-                  <div className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
-                    <p className="text-red-700 dark:text-red-400 flex items-start">
-                      <AlertCircle className="h-4 w-4 mr-2 flex-shrink-0 mt-0.5" />
-                      <span className="text-sm">{errors.api}</span>
-                    </p>
-                  </div>
-                )}
               </CardContent>
-            </Card>
-          </div>
+            </form>
+          </Card>
 
-          {/* Results Panel - better responsive behavior */}
-          <div className="xl:col-span-1">
-            <div className="space-y-6 sticky top-6">
-              {riskScore !== null && riskLevel && (
-                <Card className={`${riskLevel.bg} border-0 shadow-lg`}>
-                  <CardHeader>
-                    <CardTitle className="flex items-center space-x-2">
-                      <Heart className="w-5 h-5 text-red-500" />
-                      <span>Risk Assessment</span>
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    <div>
-                      <p className="text-xl lg:text-2xl font-bold mb-1">
-                        Risk Score: <span className={riskLevel.color}>{riskScore.toFixed(3)}</span>
-                      </p>
-                      <p className={`text-base lg:text-lg font-medium ${riskLevel.color}`}>
-                        Risk Level: {riskLevel.level}
-                      </p>
-                    </div>
-                    <div className="text-sm text-muted-foreground">
-                      <p>Score Range: 0.000 - 1.000</p>
-                      <p>Lower scores indicate better health</p>
-                    </div>
-                    <div className="space-y-2">
-                      <Button
-                        onClick={getHealthTips}
-                        disabled={loadingTips}
-                        className="w-full bg-transparent"
-                        variant="outline"
-                      >
-                        {loadingTips ? "Generating..." : "Get Health Tips"}
-                      </Button>
-                      <Button
-                        onClick={generatePlan}
-                        disabled={loadingPlan}
-                        className="w-full bg-green-600 hover:bg-green-700"
-                      >
-                        {loadingPlan ? "Generating..." : "🗓️ Generate 7-Day Plan"}
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-              )}
-
-              {healthTips && (
-                <Card className="shadow-lg">
-                  <CardHeader>
-                    <CardTitle className="text-lg">AI Health Suggestions</CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    <div className="max-h-64 overflow-y-auto pr-2">
-                      <p className="text-sm whitespace-pre-line leading-relaxed">{healthTips}</p>
-                    </div>
-                  </CardContent>
-                </Card>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Calendar Section with improved responsive layout */}
-        {Object.keys(calendarPlan).length > 0 && (
-          <Card className="shadow-lg">
+          <Card className="lg:sticky lg:top-6 lg:col-span-2" aria-live="polite">
             <CardHeader>
-              <CardTitle className="text-lg lg:text-xl">📅 7-Day Health Calendar</CardTitle>
-              <CardDescription>Your personalized health plan for the next week</CardDescription>
+              <CardTitle>Your result</CardTitle>
+              <CardDescription>Score from 0 to 1. Lower is better.</CardDescription>
             </CardHeader>
             <CardContent>
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <div className="flex justify-center">
-                  <div className="w-full max-w-md">
-                    <Calendar
-                      value={selectedDate}
-                      onChange={setSelectedDate}
-                      tileContent={({ date }) => {
-                        const text = calendarPlan[date.toDateString()]
-                        return text ? (
-                          <div className="text-xs text-green-700 dark:text-green-400 mt-1 font-medium">Plan</div>
-                        ) : null
-                      }}
-                      tileClassName={({ date }) => {
-                        if (calendarPlan[date.toDateString()]) {
-                          return "bg-green-100 dark:bg-green-900/20 border border-green-300 dark:border-green-700 rounded"
-                        }
-                      }}
-                      className="w-full"
-                    />
+              {riskScore !== null ? (
+                <div className="animate-fade-up space-y-5">
+                  <RiskGauge score={riskScore} />
+                  <div className="space-y-2 border-t pt-5">
+                    <Button onClick={generatePlan} disabled={loadingPlan} className="w-full">
+                      {loadingPlan ? <Loader2 className="animate-spin" /> : <CalendarDays />}
+                      {loadingPlan ? "Generating plan..." : "Generate 7-day plan"}
+                    </Button>
+                    <Button variant="outline" onClick={getHealthTips} disabled={loadingTips} className="w-full">
+                      {loadingTips ? <Loader2 className="animate-spin" /> : <Lightbulb />}
+                      {loadingTips ? "Generating tips..." : "Get health tips"}
+                    </Button>
+                    <ErrorAlert message={errors.plan ?? ""} />
+                    <ErrorAlert message={errors.tips ?? ""} />
                   </div>
                 </div>
-                {calendarPlan[selectedDate.toDateString()] && (
-                  <Card className="h-fit">
-                    <CardHeader>
-                      <CardTitle className="text-base lg:text-lg">{selectedDate.toDateString()} Plan</CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                      <div className="max-h-64 overflow-y-auto pr-2">
-                        <p className="whitespace-pre-line text-sm leading-relaxed">
-                          {calendarPlan[selectedDate.toDateString()]}
-                        </p>
-                      </div>
-                    </CardContent>
-                  </Card>
-                )}
-              </div>
+              ) : loading ? (
+                <SkeletonLines label="Analyzing your data" />
+              ) : (
+                <EmptyState icon={Gauge} title="No result yet" className="py-8">
+                  Fill in your metrics and run the prediction to see your score here.
+                </EmptyState>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+
+        {(healthTips || loadingTips) && (
+          <Card className="animate-fade-up">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Lightbulb className="h-[18px] w-[18px] text-primary" />
+                AI health suggestions
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              {loadingTips ? <SkeletonLines label="Generating tips" /> : <Markdown>{healthTips}</Markdown>}
+            </CardContent>
+          </Card>
+        )}
+
+        {(plan.length > 0 || loadingPlan) && (
+          <Card className="animate-fade-up">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <CalendarDays className="h-[18px] w-[18px] text-primary" />
+                7-day health plan
+              </CardTitle>
+              <CardDescription>Pick a day to see its recommendations.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              {loadingPlan ? (
+                <SkeletonLines label="Generating plan" />
+              ) : (
+                <div className="space-y-4">
+                  <div className="scrollbar-thin flex gap-2 overflow-x-auto pb-1">
+                    {plan.map((day, index) => (
+                      <button
+                        key={day.date.toDateString()}
+                        type="button"
+                        onClick={() => setSelectedDay(index)}
+                        aria-pressed={index === selectedDay}
+                        className={cn(
+                          "flex min-w-[4.5rem] flex-1 flex-col items-center rounded-xl border px-3 py-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                          index === selectedDay
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : "hover:border-primary/40 hover:bg-primary/5",
+                        )}
+                      >
+                        <span className="text-xs font-medium">
+                          {day.date.toLocaleDateString("en-US", { weekday: "short" })}
+                        </span>
+                        <span className="text-lg font-bold">{day.date.getDate()}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {activeDay && (
+                    <div className="rounded-xl bg-muted/60 p-4 sm:p-5">
+                      <h3 className="mb-3 text-sm font-semibold">
+                        {activeDay.date.toLocaleDateString("en-US", {
+                          weekday: "long",
+                          month: "long",
+                          day: "numeric",
+                        })}
+                      </h3>
+                      <Markdown>{activeDay.text}</Markdown>
+                    </div>
+                  )}
+                </div>
+              )}
             </CardContent>
           </Card>
         )}

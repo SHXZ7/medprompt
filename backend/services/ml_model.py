@@ -39,8 +39,31 @@ def predict_risk_score(features: dict):
     # Ensure the same input order as dataset
     input_order = ["Pregnancies", "Glucose", "BloodPressure", "SkinThickness",
                    "Insulin", "BMI", "DiabetesPedigreeFunction", "Age"]
-    input_data = np.array([features[feat] for feat in input_order]).reshape(1, -1)
-    input_scaled = scaler.transform(input_data)
+    defaults = {
+        "Pregnancies": 0,
+        "Glucose": 120,
+        "BloodPressure": 75,
+        "SkinThickness": 20,
+        "Insulin": 85,
+        "BMI": 26.0,
+        "DiabetesPedigreeFunction": 0.3,
+        "Age": 40,
+    }
+
+    cleaned = {}
+    for feat in input_order:
+        value = features.get(feat, defaults[feat])
+        try:
+            numeric = float(value)
+        except (TypeError, ValueError):
+            numeric = float(defaults[feat])
+        if np.isnan(numeric):
+            numeric = float(defaults[feat])
+        cleaned[feat] = numeric
+
+    # Pass a DataFrame with named columns to match scaler fit metadata.
+    input_df = pd.DataFrame([cleaned], columns=input_order)
+    input_scaled = scaler.transform(input_df)
 
     probability = model.predict_proba(input_scaled)[0][1]
     risk_score = round(float(probability), 2)

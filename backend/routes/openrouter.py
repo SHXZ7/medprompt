@@ -1,9 +1,9 @@
 from fastapi import APIRouter, UploadFile, File, HTTPException
 from pydantic import BaseModel
-from services.openrouter_client import get_openrouter_response
+from services.openrouter_client import get_groq_response
 from services.ml_model import predict_risk_score
 from utils.parse_pdf import extract_pdf_text, extract_vitals
-from utils.rag import add_texts_to_index
+from utils.rag import add_texts_to_index, answer_with_verification, search_verified_chunks
 from utils.ocr_parser import extract_text_from_image
 import re
 import tempfile
@@ -33,7 +33,7 @@ class ChatRequest(BaseModel):
 
 @router.post("/ask")
 def ask_openrouter(req: PromptRequest):
-    response = get_openrouter_response(req.prompt)
+    response = get_groq_response(req.prompt)
     return {"response": response}
 
 @router.post("/parse-pdf")
@@ -69,13 +69,13 @@ async def parse_and_summarize_pdf(file: UploadFile = File(...)):
 
         risk_score = predict_risk_score(features)
 
-        # Step 4: Generate summary via OpenRouter
+        # Step 4: Generate summary via Groq
         summary_prompt = f"""
         Summarize the following medical document for a patient in simple language:
 
         {extracted_text[:3000]}
         """
-        summary = get_openrouter_response(summary_prompt)
+        summary = get_groq_response(summary_prompt)
 
         return {
             "summary": summary,
@@ -89,9 +89,8 @@ async def parse_and_summarize_pdf(file: UploadFile = File(...)):
 
 @router.post("/explain-risk")
 def explain_risk(prompt: PromptRequest):
-    from utils.rag import search_similar_chunks
     # Step 1: Retrieve context
-    relevant_chunks = search_similar_chunks(prompt.prompt)
+    relevant_chunks = search_verified_chunks(prompt.prompt, get_groq_response)
     context = "\n\n".join(relevant_chunks)
 
     # Step 2: Extract vitals → Predict
@@ -109,7 +108,7 @@ def explain_risk(prompt: PromptRequest):
     Mention key contributing factors (e.g., glucose, BMI, age).
     """
 
-    explanation = get_openrouter_response(full_prompt)
+    explanation = get_groq_response(full_prompt)
     return {
         "risk_score": risk,
         "explanation": explanation,
@@ -118,19 +117,13 @@ def explain_risk(prompt: PromptRequest):
 
 @router.post("/ask-rag")
 def ask_rag(prompt: PromptRequest):
-    from utils.rag import search_similar_chunks
-    # search chunks relevant to the question
-    relevant_chunks = search_similar_chunks(prompt.prompt, top_k=3)
-    context = "\n\n".join(relevant_chunks)
-
-    full_prompt = (
-        f"Context from medical records:\n{context}\n\n"
-        f"Patient question: {prompt.prompt}\n\n"
-        "Answer:"
-    )
-
-    response = get_openrouter_response(full_prompt)
-    return {"response": response, "context_used": context}
+    result = answer_with_verification(prompt.prompt, get_groq_response, top_k=3)
+    return {
+        "response": result["response"],
+        "context_used": result["context"],
+        "verification": result["verification"],
+        "confidence": result["confidence"],
+    }
 
 @router.post("/generate-health-tips")
 def generate_health_tips(req: HealthTipsRequest):
@@ -148,7 +141,7 @@ def generate_health_tips(req: HealthTipsRequest):
         - Any other preventive steps
         Format as bullet points.
         """
-        result = get_openrouter_response(prompt)
+        result = get_groq_response(prompt)
         return {"tips": result}
 
     except Exception as e:
@@ -163,10 +156,12 @@ def generate_health_plan(data: HealthPlanRequest):
         f"- Blood pressure: {data.blood_pressure}\n"
         f"- Age: {data.age}\n\n"
         "Include daily diet suggestions, physical activity recommendations, and general lifestyle tips. "
-        "Keep it concise, practical, and beginner-friendly. Format as Day 1 to Day 7."
+        "Keep it concise, practical, and beginner-friendly. "
+        "Write exactly seven sections, each starting with a line 'Day N:' (N from 1 to 7). "
+        "Use short bullet lists, with no tables and no introduction."
     )
 
-    response = get_openrouter_response(prompt)
+    response = get_groq_response(prompt)
     return {"plan": response}
 
 def extract_vitals_from_text(text: str):
@@ -183,6 +178,19 @@ def extract_vitals_from_text(text: str):
         "blood_pressure": find(r"(?:bp|blood pressure)[:\-]?\s*(\d+(\.\d+)?)"),
         "age": find(r"age[:\-]?\s*(\d+)")
     }
+
+
+def _as_number(value, default: float) -> float:
+    """Return a numeric value, falling back when OCR extraction is missing/invalid."""
+    if value is None:
+        return float(default)
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return float(default)
+    if numeric != numeric:  # NaN check
+        return float(default)
+    return numeric
 
 @router.post("/parse-image")
 async def parse_and_analyze_image(file: UploadFile = File(...)):
@@ -202,13 +210,13 @@ async def parse_and_analyze_image(file: UploadFile = File(...)):
         # Fill missing fields with defaults
         features = {
             "Pregnancies": 0,
-            "Glucose": vitals.get("glucose", 120),
-            "BloodPressure": vitals.get("blood_pressure", 75),
+            "Glucose": _as_number(vitals.get("glucose"), 120),
+            "BloodPressure": _as_number(vitals.get("blood_pressure"), 75),
             "SkinThickness": 20,
             "Insulin": 85,
-            "BMI": vitals.get("bmi", 26.0),
+            "BMI": _as_number(vitals.get("bmi"), 26.0),
             "DiabetesPedigreeFunction": 0.3,
-            "Age": vitals.get("age", 40),
+            "Age": _as_number(vitals.get("age"), 40),
         }
 
         risk = predict_risk_score(features)
@@ -227,7 +235,7 @@ async def parse_and_analyze_image(file: UploadFile = File(...)):
         Provide a clear, beginner-friendly explanation of what this report indicates and any health risks.
         """
 
-        explanation = get_openrouter_response(prompt)
+        explanation = get_groq_response(prompt)
 
         return {
             "raw_text": raw_text,
@@ -251,5 +259,5 @@ def chat_with_memory(data: ChatRequest):
 User: {data.user_message}
 Assistant:"""
 
-    response = get_openrouter_response(full_prompt)
+    response = get_groq_response(full_prompt)
     return {"response": response}
