@@ -4,8 +4,6 @@ from routes import openrouter, ml
 from routes import tips
 
 
-import utils.transport
-import utils.session
 app = FastAPI(title="MedPrompt+ AI Health Assistant")
 
 # ✅ Fix CORS
