@@ -64,7 +64,7 @@ export function RiskGauge({ score }: { score: number }) {
         </div>
         <div>
           <dt className="font-semibold text-foreground">Moderate</dt>
-          <dd>0.30 – 0.69</dd>
+          <dd>0.30 to &lt;0.70</dd>
         </div>
         <div>
           <dt className="font-semibold text-foreground">High</dt>

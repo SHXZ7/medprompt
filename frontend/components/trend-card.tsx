@@ -1,206 +1,101 @@
 "use client"
 
-import { useRef, type ComponentType, type FormEvent } from "react"
 import dynamic from "next/dynamic"
+import { useRef, useState } from "react"
 import { useTheme } from "next-themes"
-import { Loader2, LineChart, Plus, Trash2 } from "lucide-react"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import type { Config, Layout, PlotData } from "plotly.js"
+import { Activity, ArrowRightLeft, Calculator, Download, LineChart } from "lucide-react"
+import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { ErrorAlert } from "@/components/ui/alert"
-import { EmptyState } from "@/components/ui/empty-state"
 import { SkeletonLines } from "@/components/ui/skeleton-lines"
+import { metrics, type Metric, type Reading } from "@/lib/readings"
 
-const Plot = dynamic(() => import("react-plotly.js"), { ssr: false }) as ComponentType<any>
-
-export interface Reading {
-  id: number
-  date: string
-  value: string
+interface PlotProps {
+  data: Partial<PlotData>[]
+  layout: Partial<Layout>
+  config: Partial<Config>
+  style: React.CSSProperties
+  useResizeHandler: boolean
+  onInitialized: (figure: unknown, graph: HTMLElement) => void
 }
 
-// Series colors are stepped separately for each surface so both keep enough contrast.
-const seriesColors = {
-  teal: { light: "#0d9488", dark: "#14a596" },
-  blue: { light: "#2a78d6", dark: "#3987e5" },
-}
+const loadPlotly = () => import("plotly.js/dist/plotly-basic.min").then(module => module.default)
+const Plot = dynamic<PlotProps>(async () => {
+  const [{ default: createPlot }, plotly] = await Promise.all([import("react-plotly.js/factory"), loadPlotly()])
+  return createPlot<PlotProps>(plotly)
+}, {
+  ssr: false,
+  loading: () => <div className="flex h-80 items-center"><SkeletonLines label="Loading chart" /></div>,
+})
 
-const chartInk = {
-  light: { text: "#55606e", grid: "#e8ecef", axis: "#cbd2d8", surface: "#ffffff", tooltip: "#17202b" },
-  dark: { text: "#9ba5b3", grid: "#222831", axis: "#39414d", surface: "#13161c", tooltip: "#f0f3f6" },
-}
+type Field = "value" | "diastolic"
+const format = (n: number) => Number(n.toFixed(2)).toString()
 
-interface TrendCardProps {
-  title: string
-  description: string
-  icon: ComponentType<{ className?: string }>
-  color: keyof typeof seriesColors
-  seriesName: string
-  axisTitle: string
-  valueLabel: string
-  ranges: { label: string; value: string }[]
-  readings: Reading[]
-  onReadingsChange: (readings: Reading[]) => void
-  onGenerate: () => void
-  chart: { data: any[] } | null
-  loading: boolean
-  error: string
-  onDismissError: () => void
-}
-
-export function TrendCard({
-  title,
-  description,
-  icon: Icon,
-  color,
-  seriesName,
-  axisTitle,
-  valueLabel,
-  ranges,
-  readings,
-  onReadingsChange,
-  onGenerate,
-  chart,
-  loading,
-  error,
-  onDismissError,
-}: TrendCardProps) {
-  const { resolvedTheme } = useTheme()
-  const mode = resolvedTheme === "dark" ? "dark" : "light"
-  const ink = chartInk[mode]
-  const line = seriesColors[color][mode]
-  const nextId = useRef(readings.length)
-
-  const update = (id: number, patch: Partial<Reading>) =>
-    onReadingsChange(readings.map((r) => (r.id === id ? { ...r, ...patch } : r)))
-
-  const addReading = () =>
-    onReadingsChange([...readings, { id: nextId.current++, date: "", value: "" }])
-
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    onGenerate()
+export function TrendCard({ metric, rows, practice }: { metric: Metric; rows: Reading[]; practice: boolean }) {
+  const dark = useTheme().resolvedTheme === "dark"
+  const graph = useRef<HTMLElement | null>(null)
+  const [ready, setReady] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const { name, unit } = metrics[metric]
+  const pressure = metric === "pressure"
+  const fields: Field[] = pressure ? ["value", "diastolic"] : ["value"]
+  const series = fields.map(field => rows.map(row => Number(row[field])))
+  const summary = (fn: (values: number[]) => string) => rows.length ? series.map(fn).join("/") : "—"
+  const stats = [
+    { label: "Latest", icon: Activity, value: summary(v => format(v[v.length - 1])), color: "border-blue-200 bg-blue-50 text-blue-950 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-100" },
+    { label: "Average", icon: Calculator, value: summary(v => format(v.reduce((a, b) => a + b, 0) / v.length)), color: "border-violet-200 bg-violet-50 text-violet-950 dark:border-violet-900 dark:bg-violet-950/40 dark:text-violet-100" },
+    { label: "First to latest", icon: ArrowRightLeft, value: rows.length < 2 ? "—" : summary(v => {
+      const change = v[v.length - 1] - v[0]
+      return (change > 0 ? "+" : "") + format(change)
+    }), color: "border-teal-200 bg-teal-50 text-teal-950 dark:border-teal-900 dark:bg-teal-950/40 dark:text-teal-100" },
+  ]
+  const colors = dark ? ["#86b5ff", "#c1a5ff"] : ["#155bd9", "#7640c6"]
+  const text = dark ? "#cbd5e1" : "#475569"
+  const surface = dark ? "#13161c" : "#ffffff"
+  async function download() {
+    if (!graph.current) return
+    setFailed(false)
+    try {
+      const plotly = await loadPlotly()
+      await plotly.downloadImage(graph.current, { format: "png", width: 1200, height: 640, filename: `medprompt-${practice ? "practice-" : ""}${metric}` })
+    } catch { setFailed(true) }
   }
 
-  const axis = { gridcolor: ink.grid, linecolor: ink.axis, zeroline: false, automargin: true }
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Icon className="h-[18px] w-[18px] text-primary" />
-          {title}
-        </CardTitle>
-        <CardDescription>{description}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-          <div className="min-w-0 space-y-4 lg:col-span-2">
-            <div className="min-h-[320px]">
-              {chart ? (
-                <Plot
-                  // Keep the data from the API and restyle it to match the app theme.
-                  data={chart.data.map((trace) => ({
-                    ...trace,
-                    name: seriesName,
-                    mode: "lines+markers",
-                    line: { color: line, width: 2 },
-                    marker: { color: line, size: 9, line: { color: ink.surface, width: 2 } },
-                    hovertemplate: "%{y}<extra></extra>",
-                  }))}
-                  layout={{
-                    autosize: true,
-                    height: 320,
-                    margin: { l: 48, r: 16, t: 32, b: 32 },
-                    paper_bgcolor: "rgba(0,0,0,0)",
-                    plot_bgcolor: "rgba(0,0,0,0)",
-                    font: { family: "var(--font-sans), system-ui, sans-serif", size: 12, color: ink.text },
-                    showlegend: false,
-                    hovermode: "x unified",
-                    hoverlabel: { bgcolor: ink.surface, bordercolor: ink.axis, font: { color: ink.tooltip } },
-                    xaxis: { ...axis, type: "date", showgrid: false, hoverformat: "%b %-d, %Y", tickformat: "%b %-d" },
-                    yaxis: { ...axis, title: { text: axisTitle } },
-                    modebar: { bgcolor: "rgba(0,0,0,0)", color: ink.text, activecolor: line },
-                  }}
-                  config={{
-                    displaylogo: false,
-                    responsive: true,
-                    displayModeBar: true,
-                    modeBarButtons: [["toImage"]],
-                  }}
-                  style={{ width: "100%", height: "320px" }}
-                  useResizeHandler
-                />
-              ) : loading ? (
-                <div className="flex h-[320px] items-center">
-                  <SkeletonLines label="Generating chart" />
-                </div>
-              ) : (
-                <EmptyState icon={LineChart} title="No chart yet" className="h-[320px] rounded-xl bg-muted/40">
-                  Add your readings and generate the chart.
-                </EmptyState>
-              )}
-            </div>
-            <dl className="flex flex-wrap gap-2">
-              {ranges.map((range) => (
-                <div key={range.label} className="rounded-lg bg-muted/70 px-3 py-1.5 text-xs">
-                  <dt className="inline text-muted-foreground">{range.label} </dt>
-                  <dd className="inline font-semibold">{range.value}</dd>
-                </div>
-              ))}
-            </dl>
-          </div>
-
-          <form onSubmit={submit} className="flex flex-col gap-3">
-            <div className="grid grid-cols-[1fr_5.5rem_2rem] gap-2 text-xs font-semibold text-muted-foreground">
-              <span>Date</span>
-              <span>{valueLabel}</span>
-            </div>
-            <ul className="scrollbar-thin -m-1 max-h-64 space-y-2 overflow-y-auto p-1">
-              {readings.map((reading, index) => (
-                <li key={reading.id} className="grid grid-cols-[1fr_5.5rem_2rem] items-center gap-2">
-                  <Input
-                    type="date"
-                    value={reading.date}
-                    onChange={(e) => update(reading.id, { date: e.target.value })}
-                    aria-label={`${seriesName} reading ${index + 1} date`}
-                    className="min-w-0 px-2"
-                  />
-                  <Input
-                    type="number"
-                    inputMode="decimal"
-                    step="any"
-                    min="0"
-                    value={reading.value}
-                    onChange={(e) => update(reading.id, { value: e.target.value })}
-                    aria-label={`${seriesName} reading ${index + 1} value`}
-                    className="px-2"
-                  />
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-8 w-8"
-                    onClick={() => onReadingsChange(readings.filter((r) => r.id !== reading.id))}
-                    disabled={readings.length === 1}
-                    aria-label={`Remove reading ${index + 1}`}
-                  >
-                    <Trash2 />
-                  </Button>
-                </li>
-              ))}
-            </ul>
-            <Button variant="outline" size="sm" onClick={addReading} className="border-dashed">
-              <Plus />
-              Add reading
-            </Button>
-            <ErrorAlert message={error} onDismiss={onDismissError} />
-            <Button type="submit" disabled={loading} className="mt-auto">
-              {loading ? <Loader2 className="animate-spin" /> : <LineChart />}
-              {loading ? "Generating..." : "Generate chart"}
-            </Button>
-          </form>
-        </div>
-      </CardContent>
+  return <>
+    <div className="grid gap-3 sm:grid-cols-3">
+      {stats.map(stat => <Card key={stat.label} className={`flex flex-wrap items-center justify-between gap-2 rounded-3xl p-4 shadow-soft sm:block sm:p-5 ${stat.color}`}>
+        <div className="flex items-center gap-2 text-sm font-medium"><span className="grid h-8 w-8 -rotate-6 place-items-center rounded-xl border border-current/20 bg-background/60"><stat.icon aria-hidden className="h-4 w-4" /></span>{stat.label}</div>
+        <p className="flex flex-wrap items-baseline gap-2 sm:mt-3"><strong className="break-all text-2xl font-semibold tracking-tight lg:text-3xl">{stat.value}</strong><span className="text-xs">{unit}</span></p>
+      </Card>)}
+    </div>
+    <Card className="min-w-0 p-4 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div><h2 className="text-xl font-semibold tracking-tight">{name} trend</h2>
+          <p role="status" className="text-sm text-muted-foreground">{rows.length} {rows.length === 1 ? "reading" : "readings"} · {unit}{pressure && " · Systolic / diastolic"}</p></div>
+        {!!rows.length && <Button variant="outline" size="sm" disabled={!ready} onClick={download} aria-label={`Download ${name} chart`}><Download aria-hidden />Download PNG</Button>}
+      </div>
+      {failed && <p role="alert">Couldn’t export the chart. Try again.</p>}
+      {!rows.length ? <div className="grid min-h-56 place-content-center justify-items-center gap-3 text-center text-sm text-muted-foreground"><LineChart aria-hidden className="h-9 w-9" />No readings here yet. Add one or change the filters.</div> :
+        <figure className="mt-3 min-w-0 overflow-hidden rounded-2xl" aria-label={`${name} trend. Values are listed in reading history below.`}>
+          <div aria-hidden="true"><Plot
+            data={series.map((y, i) => ({
+              type: "scatter", mode: "lines+markers", x: rows.map(row => row.measured_at), y,
+              name: pressure ? (i ? "Diastolic" : "Systolic") : name,
+              line: { color: colors[i], width: 2.5 }, marker: { size: 9, line: { color: surface, width: 2 } },
+              text: rows.map(row => row.context), hovertemplate: `%{y} ${unit} %{text}<extra></extra>`,
+            }))}
+            layout={{
+              height: 320, autosize: true, dragmode: false, hovermode: "x unified",
+              paper_bgcolor: surface, plot_bgcolor: surface, font: { color: text, size: 12 },
+              margin: { l: 48, r: 20, t: 32, b: 44 }, showlegend: pressure, legend: { orientation: "h" },
+              xaxis: { type: "date", showgrid: false, automargin: true, hoverformat: "%b %-d, %Y %H:%M" },
+              yaxis: { automargin: true, gridcolor: dark ? "#343c49" : "#e8ecef", zeroline: false, title: { text: unit } },
+            }}
+            config={{ responsive: true, displayModeBar: false, scrollZoom: false }}
+            style={{ width: "100%", height: 320 }} useResizeHandler
+            onInitialized={(_, element) => { graph.current = element; setReady(true) }}
+          /></div>
+        </figure>}
     </Card>
-  )
+  </>
 }

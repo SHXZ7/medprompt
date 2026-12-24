@@ -1,10 +1,10 @@
-from fastapi import APIRouter, UploadFile, File, HTTPException
+from fastapi import APIRouter, Depends, UploadFile, File, HTTPException
 from pydantic import BaseModel
 from services.openrouter_client import get_groq_response
 from services.ml_model import predict_risk_score
 from utils.parse_pdf import extract_pdf_text, extract_vitals
-from utils.rag import add_texts_to_index, answer_with_verification, search_verified_chunks
 from utils.ocr_parser import extract_text_from_image
+from services.auth_service import require_user
 import re
 import tempfile
 import traceback
@@ -37,7 +37,7 @@ def ask_openrouter(req: PromptRequest):
     return {"response": response}
 
 @router.post("/parse-pdf")
-async def parse_and_summarize_pdf(file: UploadFile = File(...)):
+async def parse_and_summarize_pdf(file: UploadFile = File(...), user: dict = Depends(require_user)):
     try:
         import traceback
         # Save the uploaded file to a temp location
@@ -48,7 +48,8 @@ async def parse_and_summarize_pdf(file: UploadFile = File(...)):
         # Step 1: Extract raw text
         extracted_text = extract_pdf_text(tmp_path)
         paragraphs = extracted_text.split("\n\n")
-        add_texts_to_index(paragraphs)
+        from utils.rag import add_texts_to_index
+        add_texts_to_index(paragraphs, user_id=user["id"])
 
         # Step 2: Extract vitals
         vitals = extract_vitals(extracted_text)
@@ -88,9 +89,10 @@ async def parse_and_summarize_pdf(file: UploadFile = File(...)):
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.post("/explain-risk")
-def explain_risk(prompt: PromptRequest):
+def explain_risk(prompt: PromptRequest, user: dict = Depends(require_user)):
     # Step 1: Retrieve context
-    relevant_chunks = search_verified_chunks(prompt.prompt, get_groq_response)
+    from utils.rag import search_verified_chunks
+    relevant_chunks = search_verified_chunks(prompt.prompt, get_groq_response, user_id=user["id"])
     context = "\n\n".join(relevant_chunks)
 
     # Step 2: Extract vitals → Predict
@@ -116,8 +118,9 @@ def explain_risk(prompt: PromptRequest):
     }
 
 @router.post("/ask-rag")
-def ask_rag(prompt: PromptRequest):
-    result = answer_with_verification(prompt.prompt, get_groq_response, top_k=3)
+def ask_rag(prompt: PromptRequest, user: dict = Depends(require_user)):
+    from utils.rag import answer_with_verification
+    result = answer_with_verification(prompt.prompt, get_groq_response, top_k=3, user_id=user["id"])
     return {
         "response": result["response"],
         "context_used": result["context"],
@@ -131,9 +134,10 @@ def generate_health_tips(req: HealthTipsRequest):
         prompt = f"""
         A {req.age}-year-old person has:
         - BMI: {req.bmi}
-        - Glucose: {req.glucose}
-        - Blood pressure: {req.blood_pressure}
-        - Predicted health risk score: {req.risk_score}
+        - Two-hour oral glucose tolerance test: {req.glucose} mg/dL
+        - Diastolic pressure only: {req.blood_pressure} mmHg
+        - Experimental diabetes model output: {req.risk_score} (uncalibrated; do not interpret as probability)
+        Do not diagnose, recommend medication or infer systolic pressure. Encourage clinical review.
 
         Based on this data, provide friendly, personalized lifestyle improvement tips, including:
         - Diet recommendations
@@ -151,11 +155,11 @@ def generate_health_tips(req: HealthTipsRequest):
 def generate_health_plan(data: HealthPlanRequest):
     prompt = (
         f"Create a 7-day health improvement plan for a person with:\n"
-        f"- Glucose level: {data.glucose}\n"
+        f"- Two-hour oral glucose tolerance test: {data.glucose} mg/dL\n"
         f"- BMI: {data.bmi}\n"
-        f"- Blood pressure: {data.blood_pressure}\n"
+        f"- Diastolic pressure only: {data.blood_pressure} mmHg\n"
         f"- Age: {data.age}\n\n"
-        "Include daily diet suggestions, physical activity recommendations, and general lifestyle tips. "
+        "Do not diagnose, infer systolic pressure or recommend medication. Include daily diet suggestions, physical activity recommendations, and general lifestyle tips. "
         "Keep it concise, practical, and beginner-friendly. "
         "Write exactly seven sections, each starting with a line 'Day N:' (N from 1 to 7). "
         "Use short bullet lists, with no tables and no introduction."

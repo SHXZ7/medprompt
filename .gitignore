@@ -1,2 +1,16 @@
 config.bat
 node_modules
+
+.env*
+!.env.example
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.next/
+playwright-report/
+test-results/
+*.tsbuildinfo
+*.safetensors
+*.gguf
+*.sqlite3*

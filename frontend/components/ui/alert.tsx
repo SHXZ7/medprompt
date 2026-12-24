@@ -27,7 +27,7 @@ export function ErrorAlert({
           type="button"
           onClick={onDismiss}
           aria-label="Dismiss error"
-          className="rounded p-0.5 hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive"
+          className="-my-2 -mr-1 grid h-11 w-11 shrink-0 place-items-center rounded-lg hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive"
         >
           <X className="h-4 w-4" />
         </button>

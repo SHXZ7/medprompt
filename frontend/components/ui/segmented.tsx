@@ -15,15 +15,16 @@ interface SegmentedProps<T extends string> {
   onChange: (value: T) => void
   label: string
   className?: string
+  id: string
 }
 
-export function Segmented<T extends string>({ options, value, onChange, label, className }: SegmentedProps<T>) {
+export function Segmented<T extends string>({ options, value, onChange, label, className, id }: SegmentedProps<T>) {
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return
     e.preventDefault()
     const step = e.key === "ArrowRight" ? 1 : -1
     const index = options.findIndex((o) => o.value === value)
-    const next = (index + step + options.length) % options.length
+    const next = e.key === "Home" ? 0 : e.key === "End" ? options.length - 1 : (index + step + options.length) % options.length
     onChange(options[next].value)
     e.currentTarget.querySelectorAll<HTMLButtonElement>("[role=tab]")[next]?.focus()
   }
@@ -33,7 +34,7 @@ export function Segmented<T extends string>({ options, value, onChange, label, c
       role="tablist"
       aria-label={label}
       onKeyDown={onKeyDown}
-      className={cn("inline-flex max-w-full gap-1 self-start overflow-x-auto rounded-xl bg-muted p-1", className)}
+      className={cn("inline-flex max-w-full gap-1 self-start overflow-x-auto rounded-full border bg-muted/80 p-1.5 shadow-inner", className)}
     >
       {options.map(({ value: v, label: text, icon: Icon }) => {
         const selected = v === value
@@ -42,12 +43,14 @@ export function Segmented<T extends string>({ options, value, onChange, label, c
             key={v}
             type="button"
             role="tab"
+            id={`${id}-tab-${v}`}
+            aria-controls={selected ? `${id}-panel` : undefined}
             aria-selected={selected}
             tabIndex={selected ? 0 : -1}
             onClick={() => onChange(v)}
             className={cn(
-              "flex items-center gap-2 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-              selected ? "bg-card text-foreground shadow-soft" : "text-muted-foreground hover:text-foreground",
+              "flex min-h-11 items-center gap-2 whitespace-nowrap rounded-full px-3 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-4",
+              selected ? "bg-foreground text-background shadow-soft" : "text-muted-foreground hover:text-foreground",
             )}
           >
             {Icon && <Icon className="hidden h-4 w-4 sm:block" />}

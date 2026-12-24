@@ -1,466 +1,235 @@
 "use client"
 
-import { useState, useEffect, useRef } from "react"
-import { Card } from "@/components/ui/card"
+import { useEffect, useRef, useState } from "react"
+import { Activity, ArrowUp, ArrowUpRight, Check, Copy, FileText, History, Leaf, Mic, Paperclip, Pencil, Plus, RotateCcw, Sparkles, Square, Stethoscope, X } from "lucide-react"
+import { useAuth } from "@/components/auth-provider"
 import { Button } from "@/components/ui/button"
-import { Textarea } from "@/components/ui/textarea"
-import { ErrorAlert } from "@/components/ui/alert"
-import { EmptyState } from "@/components/ui/empty-state"
-import { Segmented } from "@/components/ui/segmented"
-import { SkeletonLines } from "@/components/ui/skeleton-lines"
 import { Markdown } from "@/components/markdown"
-import { ArrowUp, Check, Copy, HeartPulse, Loader2, MessagesSquare, Mic, MicOff, RotateCcw, Trash2, Zap } from "lucide-react"
-import { PageWrapper } from "@/components/page-wrapper"
-import { cn } from "@/lib/utils"
+import { ChatContext, type ContextTab } from "@/components/chat-context"
+import { ChatHistory, chatRequest } from "@/components/chat-history"
+import { ChatModelPicker } from "@/components/chat-model-picker"
+import { ChatReading } from "@/components/chat-reading"
+import { models, sources, takeScore, emergency, urgent, type Model, type Thread, type Turn } from "@/lib/chat"
+import { localMinute } from "@/lib/readings"
+import { recordClip } from "@/lib/voice-clip"
+import { useRecordTool } from "@/lib/weekly-plan"
 
-type Mode = "chat" | "quick"
+const prompts = [
+  { icon: Activity, title: "Explore my trends", text: "What patterns stand out in these readings?", color: "bg-emerald-50 border-emerald-200 dark:bg-emerald-950 dark:border-emerald-800", badge: "bg-emerald-200 text-emerald-950 -rotate-6", tab: "trends" },
+  { icon: FileText, title: "Explain a report", text: "Explain these results in plain language and flag anything I should ask about.", color: "bg-amber-50 border-amber-200 dark:bg-amber-950 dark:border-amber-800", badge: "bg-amber-200 text-amber-950 rotate-6", tab: "reports" },
+  { icon: Leaf, title: "Plan a balanced meal", text: "What are some simple ways to balance my meals?", color: "bg-violet-50 border-violet-200 dark:bg-violet-950 dark:border-violet-800", badge: "bg-violet-200 text-violet-950 rotate-3" },
+  { icon: Stethoscope, title: "Prepare for a visit", text: "Help me prepare questions for my next checkup.", color: "bg-blue-50 border-blue-200 dark:bg-blue-950 dark:border-blue-800", badge: "bg-blue-200 text-blue-950 -rotate-3" },
+] as const
 
-interface ChatEntry {
-  user: string
-  ai: string
+function ChatGreeting() {
+  return <svg aria-hidden viewBox="0 0 164 104" className="mx-auto h-[clamp(4rem,12dvh,7rem)] shrink-0">
+    <ellipse cx="82" cy="96" rx="32" ry="4" fill="#7795fa" opacity=".18" />
+    <g transform="rotate(-7 82 48)" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M64 12h36q25 0 25 26v12q0 26-25 26H78L58 88l3-13Q39 72 39 50V38q0-26 25-26Z" fill="#2563eb" stroke="#1746ba" strokeWidth="2" />
+      <path d="M47 35Q48 19 66 19h21" fill="none" stroke="#699bff" strokeWidth="4" />
+      <path d="M67 39v6m29-6v6m-21 7q7 9 14 0" fill="none" stroke="white" strokeWidth="5" />
+      <path d="M55 50h5m43 0h5" stroke="#ffafbf" strokeWidth="5" />
+    </g>
+    <path d="M23 26q2 13 14 15-12 2-14 15-2-13-14-15 12-2 14-15Z" fill="#ffcf46" stroke="#d99b19" strokeWidth="1.5" />
+    <path d="M130 34c-21-10-9-24 0-16 9-13 24 0 0 16Z" fill="#ff899c" stroke="#dc476c" strokeWidth="1.5" transform="rotate(14 130 24)" />
+    <path d="M138 57v14m-7-7h14" stroke="#37c7a2" strokeWidth="6" strokeLinecap="round" />
+    <circle cx="39" cy="74" r="4" fill="#ab94ff" />
+  </svg>
 }
 
-const PENDING = "..."
-
-const predefinedQuestions = [
-  "What are the symptoms of diabetes?",
-  "How can I prevent heart disease?",
-  "What foods help lower blood pressure?",
-  "What are healthy BMI ranges by age?",
-  "How often should I check my glucose levels?",
-  "What are the benefits of regular exercise?",
-  "How much water should I drink daily?",
-  "What vitamins are essential for immune health?",
-]
-
-function Suggestions({ onPick, disabled }: { onPick: (question: string) => void; disabled: boolean }) {
-  return (
-    <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2">
-      {predefinedQuestions.map((question) => (
-        <button
-          key={question}
-          type="button"
-          onClick={() => onPick(question)}
-          disabled={disabled}
-          className="rounded-xl border bg-card px-3.5 py-2.5 text-left text-sm transition-colors hover:border-primary/40 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-        >
-          {question}
-        </button>
-      ))}
-    </div>
-  )
-}
+const empty = (): Thread => ({ id: "", turns: [], title: "", pinned: false, updated: 0 })
 
 export default function AIChat() {
-  const [mode, setMode] = useState<Mode>("chat")
-  const [customPrompt, setCustomPrompt] = useState("")
-  const [askedQuestion, setAskedQuestion] = useState("")
-  const [aiResponse, setAiResponse] = useState("")
-  const [chatHistory, setChatHistory] = useState<ChatEntry[]>([])
-  const [message, setMessage] = useState("")
-  const [isListening, setIsListening] = useState(false)
-  const [asking, setAsking] = useState(false)
-  const [sending, setSending] = useState(false)
+  const { user } = useAuth()
+  return user && <Chat key={user.id} user={user.id} voice={!!user.geminiVoice} />
+}
+
+function Chat({ user, voice }: { user: string; voice: boolean }) {
+  const record = useRecordTool("chat")
+  const [thread, setThread] = useState<Thread>(empty)
+  const [model, setModel] = useState<Model>("groq")
+  const [temporary, setTemporary] = useState(process.env.NODE_ENV === "production")
+  const [text, setText] = useState("")
+  const [context, setContext] = useState("")
+  const [panel, setPanel] = useState<ContextTab>()
+  const [history, setHistory] = useState(false)
+  const [pending, setPending] = useState<Turn>()
+  const [editing, setEditing] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [unsaved, setUnsaved] = useState(false)
   const [error, setError] = useState("")
-  const [copied, setCopied] = useState("")
+  const [copied, setCopied] = useState(-1)
+  const [mic, setMic] = useState<"listening" | "processing">()
+  const [speaking, setSpeaking] = useState(false)
+  const clip = useRef<ReturnType<typeof recordClip> | null>(null)
+  const request = useRef<AbortController | null>(null)
+  const input = useRef<HTMLTextAreaElement>(null)
+  const log = useRef<HTMLDivElement>(null)
+  const follow = useRef(true)
+  const turns = thread.turns
+  const locked = !!pending || saving || !!mic
+  const last = turns[turns.length - 1]
 
-  const chatContainerRef = useRef<HTMLDivElement>(null)
-  const recognitionRef = useRef<any>(null)
-
-  // Keep the latest message in view
   useEffect(() => {
-    const container = chatContainerRef.current
-    if (container && chatHistory.length > 0) {
-      container.scrollTo({ top: container.scrollHeight, behavior: "smooth" })
+    const assessment = takeScore(user)
+    if (assessment && 'finding' in assessment) {
+      setText("What does this lab test measure and what should I ask my clinician?")
+      setContext(assessment.finding)
+    } else if (assessment) {
+      setText(assessment.sample ? "Explain this fictional example and the limitations of the model." : "Explain my assessment score, its limitations and what to ask my clinician.")
+      setContext(`MedPrompt diabetes assessment model score: ${assessment.score} on a 0–1 scale. Experimental, not a calibrated probability.${assessment.sample ? " Fictional example only." : ""}`)
     }
-  }, [chatHistory, mode])
-
-  // Clear error after 5 seconds
+    return () => { request.current?.abort(); clip.current?.abort() }
+  }, [user])
   useEffect(() => {
-    if (error) {
-      const timer = setTimeout(() => setError(""), 5000)
-      return () => clearTimeout(timer)
-    }
-  }, [error])
-
-  // Cleanup speech recognition on unmount
+    const box = log.current
+    if (box && follow.current && (pending || turns.length)) box.scrollTop = box.scrollHeight
+  }, [turns, pending])
   useEffect(() => {
-    return () => {
-      if (recognitionRef.current) {
-        recognitionRef.current.stop()
-      }
-    }
-  }, [])
+    const box = input.current
+    if (box) { box.style.height = "auto"; box.style.height = `${Math.min(135, box.scrollHeight)}px` }
+  }, [text])
 
-  const describeError = (err: any, fallback: string) => {
-    if (err.name === "AbortError") return "Request timed out. Please try again."
-    if (err.message.includes("fetch")) return "Cannot connect to AI service. Please check if the server is running."
-    return err.message || fallback
+  function reset(next = empty()) {
+    if ((unsaved || (temporary && turns.length) || text || context) && !window.confirm("Leave this chat and discard unsaved messages or drafts?")) return
+    setThread(next); setHistory(false); setUnsaved(false); setError(""); setEditing(false)
+    setText(""); setContext(""); setCopied(-1); follow.current = true
+    if (next.id) { setTemporary(false); setModel(next.turns[next.turns.length - 1].model) }
+    input.current?.focus()
   }
-
-  const postJson = async (path: string, body: unknown) => {
-    const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), 30000) // 30 second timeout
-
+  async function persist(next: Thread) {
+    setSaving(true)
+    try { await chatRequest(next.id, "PUT", next); setUnsaved(false) }
+    catch { setUnsaved(true) }
+    finally { setSaving(false) }
+  }
+  async function send(retry = false) {
+    const question = retry ? last.question : text.trim()
+    const shared = retry ? last.context : context
+    if (!question || locked || request.current) return
+    const prior = retry || editing ? turns.slice(0, -1) : turns
+    if (prior.length >= 100) return setError("This chat has 100 messages. Start a new chat to continue.")
+    const controller = new AbortController(); request.current = controller
+    const turn = { question, context: shared, model, answer: "", time: retry || editing ? last.time : localMinute() }
+    setPending(turn); setError(""); setCopied(-1); follow.current = true
+    if (retry) setEditing(true)
     try {
-      const res = await fetch(`http://localhost:8000${path}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-        signal: controller.signal,
+      const response = await fetch("/api/chat", {
+        method: "POST", signal: controller.signal, headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question, context: shared, model, history: prior.slice(-8) }),
       })
-
-      if (!res.ok) {
-        throw new Error(`Server error: ${res.status} ${res.statusText}`)
+      if (response.status === 401) window.dispatchEvent(new Event("medprompt:unauthorized"))
+      if (!response.ok) { setError((await response.json()).detail || "Please retry."); return }
+      if (!response.body) throw new Error()
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+      let answer = ""
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        answer += value
+        setPending({ ...turn, answer })
       }
-
-      const data = await res.json()
-
-      if (data.error) {
-        throw new Error(data.error)
-      }
-
-      return data
+      if (!answer.trim() || controller.signal.aborted) throw new Error()
+      const next = { ...thread, id: thread.id || crypto.randomUUID(), title: thread.title || question.replace(/\s+/g, " ").slice(0, 64), updated: Date.now(), turns: [...prior, { ...turn, answer }] }
+      setThread(next); setPending(undefined); setText(""); setContext(""); setEditing(false)
+      if (!temporary) { record(); await persist(next) }
+    } catch {
+      setError(controller.signal.aborted ? "Reply stopped." : "The response was interrupted. Retry or choose another model.")
     } finally {
-      clearTimeout(timeoutId)
+      if (retry) setEditing(false)
+      request.current = null; setPending(undefined)
+      requestAnimationFrame(() => input.current?.focus())
     }
   }
-
-  const handleAskAI = async (prompt: string) => {
-    const question = prompt.trim()
-    if (!question) {
-      setError("Please enter a question")
-      return
-    }
-
-    setAsking(true)
-    setAskedQuestion(question)
-    setAiResponse("")
-    setError("")
-
-    try {
-      const data = await postJson("/openrouter/ask", { prompt: question })
-      setAiResponse(data.response || "No response received")
-      setCustomPrompt("")
-    } catch (err) {
-      setError(describeError(err, "Failed to get AI response"))
-      console.error("Ask AI failed:", err)
-    } finally {
-      setAsking(false)
-    }
+  function cancelVoice() { clip.current?.abort(); setMic(undefined); setSpeaking(false) }
+  function listen() {
+    setError(""); setMic("listening"); setSpeaking(false)
+    clip.current = recordClip({
+      speaking: setSpeaking, processing: () => { setSpeaking(false); setMic("processing") },
+      dictate: phrase => {
+        const draft = [text, phrase].filter(Boolean).join(" ")
+        if (draft.length > 4000) setError("Message too long. Shorten the draft and dictate again.")
+        else setText(draft)
+        setMic(undefined); requestAnimationFrame(() => input.current?.focus())
+      },
+      fail: message => { setError(message); setMic(undefined) },
+    })
   }
-
-  const sendChatMessage = async (text: string) => {
-    const userMessage = text.trim()
-    if (!userMessage || sending) return
-
-    const historyFormatted = chatHistory.map((entry) => `User: ${entry.user}\nAssistant: ${entry.ai}`)
-
-    // Add user message immediately for better UX
-    setChatHistory((prev) => [...prev, { user: userMessage, ai: PENDING }])
-    setMessage("")
-    setSending(true)
-    setError("")
-
-    try {
-      const data = await postJson("/openrouter/chat", {
-        history: historyFormatted,
-        user_message: userMessage,
-      })
-
-      // Update the last entry with the real AI response
-      setChatHistory((prev) => [
-        ...prev.slice(0, -1),
-        { user: userMessage, ai: data.response || "No response received" },
-      ])
-    } catch (err) {
-      // Remove the temporary entry and show error
-      setChatHistory((prev) => prev.slice(0, -1))
-      setMessage(userMessage) // Restore the message
-      setError(describeError(err, "Failed to send message"))
-      console.error("Chat failed:", err)
-    } finally {
-      setSending(false)
-    }
-  }
-
-  const startListening = () => {
-    const speechWindow = window as any
-    const SpeechRecognition = speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition
-
-    if (!SpeechRecognition) {
-      setError("Speech recognition not supported in this browser.")
-      return
-    }
-
-    const recognition = new SpeechRecognition()
-    recognitionRef.current = recognition
-
-    recognition.lang = "en-US"
-    recognition.interimResults = false
-    recognition.maxAlternatives = 1
-    recognition.continuous = false
-
-    recognition.onstart = () => {
-      setIsListening(true)
-      setError("")
-    }
-
-    recognition.onerror = (event: any) => {
-      console.error("Speech recognition error:", event.error)
-      setIsListening(false)
-
-      switch (event.error) {
-        case "no-speech":
-          setError("No speech detected. Please try again.")
-          break
-        case "audio-capture":
-          setError("No microphone found. Please check your microphone.")
-          break
-        case "not-allowed":
-          setError("Microphone access denied. Please allow microphone access.")
-          break
-        default:
-          setError("Speech recognition error. Please try again.")
-      }
-    }
-
-    recognition.onend = () => {
-      setIsListening(false)
-    }
-
-    recognition.onresult = (event: any) => {
-      const transcript = event.results[0][0].transcript
-      setMessage((prev) => (prev + " " + transcript).trim())
-    }
-
-    try {
-      recognition.start()
-    } catch (err) {
-      setError("Failed to start speech recognition.")
-      setIsListening(false)
-    }
-  }
-
-  const stopListening = () => {
-    if (recognitionRef.current) {
-      recognitionRef.current.stop()
-    }
-    setIsListening(false)
-  }
-
-  const copyToClipboard = async (text: string, id: string) => {
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopied(id)
-      setTimeout(() => setCopied(""), 2000)
-    } catch (err) {
-      setError("Failed to copy to clipboard")
-    }
-  }
-
-  const clearChat = () => {
-    setChatHistory([])
-    setMessage("")
-    setError("")
-  }
-
-  const retryLastMessage = () => {
-    if (chatHistory.length > 0) {
-      const lastUserMessage = chatHistory[chatHistory.length - 1].user
-      setChatHistory((prev) => prev.slice(0, -1))
-      setMessage(lastUserMessage)
-    }
-  }
-
-  const copyButton = (text: string, id: string) => (
-    <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => copyToClipboard(text, id)}>
-      {copied === id ? <Check /> : <Copy />}
-      {copied === id ? "Copied" : "Copy"}
-    </Button>
-  )
-
-  const avatar = (
-    <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-      <HeartPulse className="h-4 w-4" />
-    </span>
-  )
-
-  return (
-    <PageWrapper
-      title="AI health assistant"
-      description="Chat with context, or get a one-off answer to a single question."
-      fill
-      actions={
-        <Segmented<Mode>
-          label="Chat mode"
-          value={mode}
-          onChange={setMode}
-          options={[
-            { value: "chat", label: "Conversation", icon: MessagesSquare },
-            { value: "quick", label: "Quick answer", icon: Zap },
-          ]}
-        />
-      }
-    >
-      <ErrorAlert message={error} onDismiss={() => setError("")} className="mb-3" />
-
-      <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {mode === "chat" ? (
-          <>
-            {chatHistory.length > 0 && (
-              <div className="flex items-center justify-end gap-1 border-b px-3 py-2">
-                <Button variant="ghost" size="sm" onClick={retryLastMessage} disabled={sending}>
-                  <RotateCcw />
-                  Retry last
-                </Button>
-                <Button variant="ghost" size="sm" onClick={clearChat} disabled={sending}>
-                  <Trash2 />
-                  Clear
-                </Button>
-              </div>
-            )}
-
-            <div ref={chatContainerRef} className="scrollbar-thin min-h-0 flex-1 overflow-y-auto" aria-live="polite">
-              {chatHistory.length === 0 ? (
-                <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center px-4 py-6">
-                  <EmptyState icon={HeartPulse} title="How can I help today?" className="pt-0 pb-6">
-                    Ask about symptoms, health topics or wellness goals. Follow-up questions keep their context.
-                  </EmptyState>
-                  <Suggestions onPick={sendChatMessage} disabled={sending} />
-                </div>
-              ) : (
-                <ol className="mx-auto max-w-3xl space-y-6 px-4 py-6">
-                  {chatHistory.map((entry, i) => (
-                    <li key={i} className="animate-fade-up space-y-4">
-                      <div className="flex justify-end">
-                        <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-sm leading-relaxed text-primary-foreground">
-                          {entry.user}
-                        </p>
-                      </div>
-                      <div className="flex items-start gap-3">
-                        {avatar}
-                        <div className="min-w-0 flex-1">
-                          {entry.ai === PENDING ? (
-                            <SkeletonLines label="AI is thinking" />
-                          ) : (
-                            <>
-                              <Markdown className="pt-1">{entry.ai}</Markdown>
-                              <div className="mt-1 -ml-2">{copyButton(entry.ai, `chat-${i}`)}</div>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    </li>
-                  ))}
-                </ol>
-              )}
-            </div>
-
-            <div className="border-t p-3 sm:p-4">
-              <form
-                className="mx-auto flex max-w-3xl items-end gap-2"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  sendChatMessage(message)
-                }}
-              >
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className={cn("h-11 w-11 shrink-0", isListening && "border-destructive text-destructive")}
-                  onClick={isListening ? stopListening : startListening}
-                  disabled={sending}
-                  aria-label={isListening ? "Stop voice input" : "Start voice input"}
-                  title={isListening ? "Stop voice input" : "Start voice input"}
-                >
-                  {isListening ? <MicOff className="animate-pulse" /> : <Mic />}
-                </Button>
-                <Textarea
-                  rows={1}
-                  value={message}
-                  onChange={(e) => setMessage(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                      e.preventDefault()
-                      sendChatMessage(message)
-                    }
-                  }}
-                  placeholder={isListening ? "Listening..." : "Ask a question..."}
-                  aria-label="Message"
-                  className="max-h-32 min-h-[2.75rem] flex-1 resize-none py-2.5 [field-sizing:content]"
-                  disabled={isListening}
-                />
-                <Button
-                  type="submit"
-                  size="icon"
-                  className="h-11 w-11 shrink-0"
-                  disabled={sending || !message.trim() || isListening}
-                  aria-label="Send message"
-                >
-                  {sending ? <Loader2 className="animate-spin" /> : <ArrowUp />}
-                </Button>
-              </form>
-              <p className="mt-2 text-center text-xs text-muted-foreground">
-                Enter to send, Shift + Enter for a new line. AI answers can be wrong.
-              </p>
-            </div>
-          </>
-        ) : (
-          <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
-            <div className="mx-auto max-w-2xl space-y-6 px-4 py-6">
-              <form
-                className="space-y-3"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  handleAskAI(customPrompt)
-                }}
-              >
-                <Textarea
-                  value={customPrompt}
-                  onChange={(e) => setCustomPrompt(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && customPrompt.trim() && !asking) {
-                      e.preventDefault()
-                      handleAskAI(customPrompt)
-                    }
-                  }}
-                  placeholder="Enter your health question..."
-                  aria-label="Your question"
-                  className="min-h-[6.5rem] resize-none"
-                  disabled={asking}
-                />
-                <div className="flex items-center justify-between gap-3">
-                  <p className="text-xs text-muted-foreground">Ctrl + Enter to send</p>
-                  <Button type="submit" disabled={asking || !customPrompt.trim()}>
-                    {asking ? <Loader2 className="animate-spin" /> : <Zap />}
-                    {asking ? "Thinking..." : "Ask AI"}
-                  </Button>
-                </div>
-              </form>
-
-              {(asking || aiResponse) && (
-                <section className="rounded-2xl border bg-muted/40 p-4 sm:p-5" aria-live="polite">
-                  <h2 className="mb-3 text-sm font-semibold">{askedQuestion}</h2>
-                  {asking ? (
-                    <SkeletonLines label="AI is thinking" />
-                  ) : (
-                    <>
-                      <Markdown>{aiResponse}</Markdown>
-                      <div className="mt-2 -ml-2">{copyButton(aiResponse, "ai-response")}</div>
-                    </>
-                  )}
-                </section>
-              )}
-
-              <div className="space-y-2.5">
-                <p className="text-sm font-semibold text-muted-foreground">Common questions</p>
-                <Suggestions onPick={handleAskAI} disabled={asking} />
-              </div>
-            </div>
+  const visible = pending ? [...(editing ? turns.slice(0, -1) : turns), pending] : turns
+  return <div onKeyDown={e => { if (e.key === "Escape" && mic) cancelVoice() }} className="mx-auto flex h-[calc(100dvh-4rem)] min-h-[34rem] max-w-7xl flex-col px-4 py-7 sm:px-6 sm:py-8 lg:px-8 lg:py-10">
+    <header className="mb-8 flex flex-wrap items-end justify-between gap-5">
+      <h1 className="text-[1.75rem] font-bold tracking-[-0.045em] sm:text-4xl lg:text-[2.5rem]">AI Chat</h1>
+      <div className="flex items-center gap-1.5">
+        {process.env.NODE_ENV !== "production" && <Button aria-label="Chat history" title="Chat history" disabled={locked} size="sm" variant="outline" onClick={() => setHistory(true)}><History aria-hidden /><span className="hidden sm:inline">History</span></Button>}
+        <Button size="sm" disabled={locked} onClick={() => reset()}><Plus aria-hidden />New chat</Button>
+      </div>
+    </header>
+    <div ref={log} role="log" aria-label="Conversation" aria-busy={!!pending} onScroll={e => {
+      const box = e.currentTarget; follow.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80
+    }} className="min-h-0 flex-1 overflow-y-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      {!visible.length ? <div className="chat-welcome mx-auto flex min-h-full max-w-2xl flex-col justify-center gap-5 py-3 text-center sm:gap-7">
+        <ChatGreeting />
+        <div><h2 className="text-3xl font-bold tracking-[-0.04em] sm:text-4xl">What’s on your mind?</h2><p className="mt-2 text-sm leading-5 text-muted-foreground">Type a question, use your voice, or pick a starting point.</p></div>
+        <div className="grid grid-cols-2 gap-2 sm:gap-3">{prompts.map(p => <button key={p.title} disabled={locked || !!context || !!text} onClick={() => {
+          setText(p.text); if ("tab" in p) setPanel(p.tab); else input.current?.focus()
+        }} className={`group relative flex flex-col items-start gap-3 rounded-[1.35rem] border p-3 text-left text-sm font-semibold shadow-soft transition hover:shadow-md motion-safe:enabled:hover:-translate-y-0.5 focus-visible:ring-2 disabled:opacity-60 min-[480px]:flex-row min-[480px]:items-center sm:p-4 ${p.color}`}>
+          <span className={`grid size-10 shrink-0 place-items-center rounded-2xl transition-transform group-hover:rotate-0 ${p.badge}`}><p.icon size={20} aria-hidden /></span>{p.title}
+          <ArrowUpRight aria-hidden size={16} className="absolute right-3 top-3 opacity-50 group-hover:opacity-100 min-[480px]:static min-[480px]:ml-auto" />
+        </button>)}</div>
+      </div> : <div className="mx-auto max-w-3xl space-y-8 py-4 [overflow-wrap:anywhere]">
+        {visible.map((turn, i) => <article key={`${i}-${turn.time}`} className="space-y-4">
+          <div className="ml-auto w-fit max-w-[92%] space-y-2 rounded-3xl rounded-br-md bg-foreground px-5 py-3 text-sm leading-6 text-background">
+            <p className="whitespace-pre-wrap">{turn.question}</p>
+            {turn.context && <details><summary className="cursor-pointer text-xs">Shared context</summary><p className="mt-2 whitespace-pre-wrap">{turn.context}</p></details>}
           </div>
-        )}
-      </Card>
-    </PageWrapper>
-  )
+          <div className="flex items-center gap-2 text-xs font-semibold"><span className="grid size-8 -rotate-6 place-items-center rounded-xl bg-violet-100 text-violet-900"><Sparkles size={17} aria-hidden /></span>{emergency.test(turn.question) ? "Urgent help" : models[turn.model]}</div>
+          {turn.answer ? <Markdown>{turn.answer}</Markdown> : <p className="text-sm motion-safe:animate-pulse">Thinking…</p>}
+          {turn !== pending && <>
+            <ChatReading text={turn.question} time={turn.time} />
+            {!!sources(turn.question).length && !emergency.test(turn.question) && <div className="flex flex-wrap items-center gap-2 text-xs">MedlinePlus:{sources(turn.question).map(s => <a key={s.path} className="rounded-full border bg-card px-3 py-2 underline" href={`https://medlineplus.gov/${s.path}`} target="_blank" rel="noreferrer">{s.name}</a>)}</div>}
+            <div className="flex flex-wrap gap-1">
+              <Button size="sm" variant="ghost" aria-label="Copy answer" onClick={async () => {
+                try { await navigator.clipboard.writeText(turn.answer); setCopied(i) } catch { setError("Copy unavailable. Select the answer to copy it.") }
+              }}>{copied === i ? <><Check />Copied</> : <><Copy />Copy</>}</Button>
+              {turn === last && <>
+                <Button disabled={locked || !!text || !!context} size="sm" variant="ghost" onClick={() => { setText(turn.question); setContext(turn.context); setEditing(true); input.current?.focus() }}><Pencil />Edit</Button>
+                <Button disabled={locked || !!text || !!context} size="sm" variant="ghost" onClick={() => send(true)}><RotateCcw />Regenerate</Button>
+              </>}
+            </div>
+          </>}
+        </article>)}
+      </div>}
+    </div>
+    <div className="mx-auto w-full max-w-3xl space-y-2">
+      {unsaved && <div role="alert" className="text-sm">This chat hasn’t been saved. <Button disabled={locked} variant="link" onClick={() => persist(thread)}>Retry save</Button></div>}
+      {error && <p role="alert" className="text-sm">{error}</p>}
+      {mic && <div className="mx-auto flex w-fit items-center gap-3 rounded-full bg-zinc-900 pl-5 text-sm text-white"><div className="flex items-center gap-1" data-speaking={speaking} aria-hidden>{[10,18,26,14,22,10].map((h,i) => <span key={i} className={`w-1 rounded-full bg-violet-300 ${speaking ? "motion-safe:animate-[voice-bar_450ms_ease-in-out_infinite_alternate]" : ""}`} style={{ height: speaking ? h : 4, animationDelay: `${-i * 131}ms` }} />)}</div><span role="status">{mic === "listening" ? "Listening…" : "Transcribing…"}</span><Button autoFocus aria-label="Cancel dictation" size="icon" variant="ghost" className="text-white" onClick={cancelVoice}><X /></Button></div>}
+      {!pending && emergency.test(text) && <p role="alert" className="rounded-xl bg-amber-100 p-3 text-sm text-amber-950">{urgent}</p>}
+      <form onSubmit={e => { e.preventDefault(); void send() }} className="rounded-[1.65rem] border border-primary/20 bg-card p-2 shadow-[0_8px_30px_-12px_rgba(37,99,235,0.25)] transition-shadow focus-within:border-primary/60 focus-within:ring-4 focus-within:ring-primary/10">
+        {editing && !pending && <div className="flex items-center justify-between px-3 text-xs">Replacing the last exchange<Button variant="ghost" size="sm" onClick={() => { setEditing(false); setText(""); setContext("") }}>Cancel edit</Button></div>}
+        {context && !pending && <div className="flex items-start justify-between gap-2 rounded-2xl bg-muted px-3 text-sm"><details className="min-w-0 py-3"><summary className="cursor-pointer truncate">Attached · {context.split("\n")[0]}</summary><p className="max-h-36 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{context}</p></details><Button disabled={locked} size="icon" variant="ghost" aria-label="Remove context" onClick={() => setContext("")}><X /></Button></div>}
+        <textarea ref={input} rows={1} maxLength={4000} aria-label="Your message" disabled={locked} value={pending ? "" : text} placeholder="Ask a health question…" className="block min-h-12 w-full resize-none bg-transparent px-3 py-3 text-base outline-none placeholder:text-muted-foreground" onChange={e => setText(e.target.value)} onKeyDown={e => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit() }
+        }} />
+        <div className="flex items-center gap-1">
+          <Button variant="secondary" size="icon" className="shrink-0" aria-label="Add context" title="Attach a report, readings or checklist" disabled={locked} onClick={() => setPanel("reports")}><Paperclip /></Button>
+          <ChatModelPicker model={model} disabled={locked} onChange={next => {
+            if (next !== model && (!turns.length || window.confirm("Future messages will share up to 8 recent exchanges, including attached text, with the selected provider. Continue?"))) setModel(next)
+          }} />
+          <span className="ml-auto" />
+          {voice && <Button className="shrink-0 bg-violet-100 text-violet-900 hover:bg-violet-200" size="icon" aria-label="Dictate message" aria-describedby="voice-notice" title="Send up to 15 seconds of audio to Google for transcription" disabled={locked} onClick={listen}><Mic /></Button>}
+          {pending ? <Button key="stop" size="icon" aria-label="Stop reply" onClick={() => request.current?.abort()}><Square /></Button> : <Button key="send" type="submit" size="icon" aria-label="Send message" disabled={locked || !text.trim() || text.length > 4000}><ArrowUp /></Button>}
+        </div>
+      </form>
+      <div className="flex flex-wrap items-center justify-center gap-x-4 text-center text-xs leading-5 text-muted-foreground">
+        {!turns.length && process.env.NODE_ENV !== "production" ? <label className="flex min-h-7 cursor-pointer items-center gap-2 font-medium text-foreground" title="Skip local chat history and weekly activity tracking"><input type="checkbox" className="peer sr-only" checked={temporary} disabled={locked} onChange={e => setTemporary(e.target.checked)} /><span aria-hidden className="pointer-events-none h-5 w-9 rounded-full bg-slate-500 p-0.5 after:block after:size-4 after:rounded-full after:bg-white after:transition-transform peer-checked:bg-primary peer-checked:after:translate-x-4 peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2" />Temporary chat</label> : <span>{temporary ? "Temporary chat" : saving ? "Saving…" : unsaved ? "Unsaved" : "Saved locally"}</span>}
+        <span>{!turns.length && !temporary && "Saved locally. "}Use sample data. AI can make mistakes.</span>
+        {voice && <span id="voice-notice">Google transcribes voice.</span>}
+      </div>
+    </div>
+    {panel && <ChatContext user={user} initial={panel} close={() => setPanel(undefined)} attach={data => { setPanel(undefined); setContext(data); input.current?.focus() }} />}
+    {history && <ChatHistory close={() => setHistory(false)} open={reset} update={(id, summary) => {
+      if (thread.id === id) { if (summary) setThread({ ...thread, ...summary }); else { setThread(empty()); setUnsaved(false); setText(""); setContext(""); setEditing(false) } }
+    }} />}
+  </div>
 }

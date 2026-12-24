@@ -1,40 +1,27 @@
 import pandas as pd
 import numpy as np
-import joblib
-import os
+from pathlib import Path
+from functools import lru_cache
+from sklearn.impute import SimpleImputer
+from sklearn.pipeline import make_pipeline
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
 
-MODEL_PATH = "services/risk_model.pkl"
+DATA_PATH = Path(__file__).resolve().parents[1] / 'data' / 'diabetes.csv'
+MISSING_ZERO = ['Glucose', 'BloodPressure', 'SkinThickness', 'Insulin', 'BMI']
 
+@lru_cache(maxsize=1)
 def train_diabetes_model():
-    if not os.path.exists(MODEL_PATH):
-        # Load dataset
-        df = pd.read_csv("data/diabetes.csv")  # Save your CSV to backend/data
-
-        # Features and target
-        X = df.drop("Outcome", axis=1)
-        y = df["Outcome"]
-
-        # Scaling for better performance
-        scaler = StandardScaler()
-        X_scaled = scaler.fit_transform(X)
-
-        # Train-test split
-        X_train, X_test, y_train, y_test = train_test_split(X_scaled, y, test_size=0.2, random_state=42)
-
-        # Train model
-        model = LogisticRegression()
-        model.fit(X_train, y_train)
-
-        # Save model and scaler
-        joblib.dump((model, scaler), MODEL_PATH)
-
-train_diabetes_model()
+    data = pd.read_csv(DATA_PATH)
+    target = data.pop('Outcome')
+    data[MISSING_ZERO] = data[MISSING_ZERO].replace(0, np.nan)
+    train, _, labels, _ = train_test_split(data, target, test_size=0.2, random_state=42, stratify=target)
+    pipeline = make_pipeline(SimpleImputer(strategy='median'), StandardScaler(), LogisticRegression())
+    return pipeline.fit(train, labels)
 
 def predict_risk_score(features: dict):
-    model, scaler = joblib.load(MODEL_PATH)
+    model = train_diabetes_model()
 
     # Ensure the same input order as dataset
     input_order = ["Pregnancies", "Glucose", "BloodPressure", "SkinThickness",
@@ -61,17 +48,15 @@ def predict_risk_score(features: dict):
             numeric = float(defaults[feat])
         cleaned[feat] = numeric
 
-    # Pass a DataFrame with named columns to match scaler fit metadata.
     input_df = pd.DataFrame([cleaned], columns=input_order)
-    input_scaled = scaler.transform(input_df)
-
-    probability = model.predict_proba(input_scaled)[0][1]
-    risk_score = round(float(probability), 2)
+    input_df[MISSING_ZERO] = input_df[MISSING_ZERO].replace(0, np.nan)
+    probability = model.predict_proba(input_df)[0][1]
+    risk_score = round(float(probability), 3)
 
     # Map to risk level
-    if risk_score < 0.33:
+    if risk_score < 0.30:
         risk_label = "Low Risk"
-    elif risk_score < 0.66:
+    elif risk_score < 0.70:
         risk_label = "Moderate Risk"
     else:
         risk_label = "High Risk"

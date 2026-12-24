@@ -1,4 +1,5 @@
 import type { Config } from "tailwindcss"
+import animate from "tailwindcss-animate"
 
 const config: Config = {
   darkMode: ["class"],
@@ -64,8 +65,9 @@ const config: Config = {
         sm: "calc(var(--radius) - 4px)",
       },
       boxShadow: {
-        soft: "0 1px 2px rgb(15 23 42 / 0.04), 0 1px 3px rgb(15 23 42 / 0.05)",
-        lift: "0 12px 32px -12px rgb(15 23 42 / 0.18)",
+        soft: "0 2px 4px -2px hsl(var(--foreground) / 0.08), inset 0 1px 0 hsl(var(--card) / 0.6)",
+        lift: "0 16px 40px -20px hsl(var(--foreground) / 0.2)",
+        tactile: "0 0 0 5px hsl(var(--frame) / 0.7), 0 14px 40px -24px hsl(var(--foreground) / 0.2)",
       },
       keyframes: {
         "fade-up": {
@@ -88,7 +90,7 @@ const config: Config = {
       },
     },
   },
-  plugins: [require("tailwindcss-animate")],
+  plugins: [animate],
 }
 
 export default config
