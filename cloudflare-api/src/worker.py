@@ -218,3 +218,4 @@ async def daily_tip(_: dict[str, str] = Depends(current_user)):
 
 
 Default = asgi.entrypoint(app)
+# Cloudflare Python Worker entrypoint.
