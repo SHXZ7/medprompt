@@ -1,0 +1,7 @@
+name = "medprompt-api"
+main = "src/worker.py"
+compatibility_date = "2026-12-24"
+compatibility_flags = ["python_workers"]
+
+[vars]
+MEDPROMPT_FRONTEND_ORIGINS = "https://medprompt-plus.pages.dev"

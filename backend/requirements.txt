@@ -4,13 +4,5 @@ uvicorn
 python-dotenv
 scikit-learn
 pydantic>=2,<3
-pdfplumber
 pandas
 numpy
-joblib
-faiss-cpu
-sentence-transformers
-easyocr
-plotly
-matplotlib
-python-multipart
