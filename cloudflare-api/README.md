@@ -25,3 +25,5 @@ uv run pywrangler deploy
 ```
 
 After deployment, set `MEDPROMPT_API_URL` on the `medprompt-plus` Pages project to the Worker URL and redeploy the Pages site.
+
+Cloudflare's Git build uses `uv run pywrangler deploy` for this Python Worker.
