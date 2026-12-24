@@ -44,6 +44,7 @@ Use values from the same Supabase project. Apply [`202612230001_health_readings.
 NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=replace_with_publishable_key
 MEDPROMPT_API_URL=http://127.0.0.1:8001
+MEDPROMPT_PUBLIC_ORIGIN=https://your-domain.example
 GEMINI_API_KEY=replace_with_server_key
 GROQ_API_KEY=replace_with_server_key
 MEDPROMPT_HISTORY_DIR=/var/lib/medprompt
@@ -147,3 +148,11 @@ Provision the step-500 CTranslate2 weights separately under the service user?s `
 - Test chat, the dashboard and the advanced assessment separately. Review provider usage, costs and error logs without logging report content or credentials.
 - Before public access, update unsupported dependencies and apply current framework security patches, review auth and storage policies, configure rate limits and backups, and confirm consent, retention, provider agreements and applicable health-data requirements. Arrange qualified review of medical content. Use fictional data until these checks are complete.
 - Record the release commit. For rollback, restore the previous build and matching configuration, then restart both services. Plan database migrations and recovery separately.
+
+## Cloudflare Tunnel
+
+For a stable address, add a domain to Cloudflare and create a remotely managed tunnel in the Cloudflare dashboard. Install the connector on the same machine as Next.js using the instructions for your operating system. Keep the connector token private. Add a public hostname such as `medprompt.example.com` pointing to `http://127.0.0.1:3001` (or the dedicated production port you configured). Use only the production listener. Keep FastAPI and Qwen on loopback. Caddy is optional with this configuration.
+
+Set `MEDPROMPT_PUBLIC_ORIGIN` on the web process to the exact HTTPS site origin without a trailing slash. Restart the web service. Allow that host?s `/auth/callback` redirects in Supabase, including password reset. The server uses the configured origin for write checks and auth redirects. Leave the variable unset for ordinary localhost development. Use the same production variable behind Caddy or other HTTPS proxies. Disable caching for private routes and consider Cloudflare Access for a limited demo. Check proxy response deadlines for longer extractions.
+
+A Quick Tunnel creates a temporary public hostname and requires no account login. It depends on the host and connector staying online and does not support server-sent events. Use synthetic examples. A new address requires updating the public origin and any matching callback settings. Never add a wildcard redirect across all TryCloudflare hosts.

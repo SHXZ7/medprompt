@@ -28,8 +28,18 @@ export async function supabaseServer() {
   })
 }
 
+// An HTTPS reverse proxy can forward to a loopback HTTP listener. Only trust
+// the origin explicitly configured by the operator for this deployment.
+export function siteOrigin(request: NextRequest) {
+  const configured = process.env.MEDPROMPT_PUBLIC_ORIGIN
+  if (!configured) return request.nextUrl.origin
+  const url = new URL(configured)
+  if (url.protocol !== "https:" || url.origin !== configured) throw new Error("Invalid public origin")
+  return url.origin
+}
+
 export function sameOrigin(request: NextRequest) {
-  return request.headers.get("origin") === request.nextUrl.origin
+  return request.headers.get("origin") === siteOrigin(request)
 }
 
 export function publicUser(user: { id: string; email?: string; user_metadata: Record<string, unknown> }) {

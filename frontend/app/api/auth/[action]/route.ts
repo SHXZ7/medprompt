@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { publicUser, sameOrigin, supabaseConfigured, supabaseServer } from "@/lib/supabase-server"
+import { publicUser, sameOrigin, supabaseConfigured, siteOrigin, supabaseServer } from "@/lib/supabase-server"
 
 export const dynamic = "force-dynamic"
 const json = (body: unknown, status = 200) =>
@@ -67,7 +67,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ ac
       return json({ detail: "Enter a valid email address." }, 422)
     if (action === "recover") {
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${request.nextUrl.origin}/auth/callback?next=/reset-password`,
+        redirectTo: `${siteOrigin(request)}/auth/callback?next=/reset-password`,
       })
       if (error)
         return json(
@@ -93,7 +93,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ ac
         password,
         options: {
           data: { name },
-          emailRedirectTo: `${request.nextUrl.origin}/auth/callback?next=${encodeURIComponent(safeNext(data.next))}`,
+          emailRedirectTo: `${siteOrigin(request)}/auth/callback?next=${encodeURIComponent(safeNext(data.next))}`,
         },
       })
       if (error)

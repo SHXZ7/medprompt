@@ -28,6 +28,7 @@ function handlers(overrides = {}, configured = true, filename = "app/api/auth/[a
   const helper = {
     supabaseConfigured: () => configured,
     supabaseServer: async () => ({ auth }),
+    siteOrigin: (request) => request.nextUrl.origin,
     sameOrigin: (request) => request.headers.get("origin") === request.nextUrl.origin,
     publicUser: (value) => ({ id: value.id, email: value.email, name: value.user_metadata.name }),
   }
@@ -218,4 +219,24 @@ test("invalid confirmation link returns actionable error", async () => {
   )
   const response = await route.GET(new NextRequest(`${origin}/auth/callback?code=expired`))
   assert.equal(response.headers.get("location"), `${origin}/signin?error=confirmation`)
+})
+
+
+test("HTTPS deployment uses the configured public origin for browser writes", () => {
+  const source = fs.readFileSync(path.join(dirname, "../lib/supabase-server.ts"), "utf8")
+  const code = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  const helper = {}
+  const env = { MEDPROMPT_PUBLIC_ORIGIN: "https://medprompt.example.com" }
+  vm.runInNewContext(code, { exports: helper, require: () => ({}), process: { env }, URL })
+  const req = new NextRequest("http://127.0.0.1:3101/api/auth/signin", { headers: { origin: env.MEDPROMPT_PUBLIC_ORIGIN } })
+  assert.equal(helper.sameOrigin(req), true)
+  assert.equal(helper.siteOrigin(req), env.MEDPROMPT_PUBLIC_ORIGIN)
+  env.MEDPROMPT_PUBLIC_ORIGIN = "https://other.example.com"
+  assert.equal(helper.sameOrigin(req), false)
+  env.MEDPROMPT_PUBLIC_ORIGIN = "http://medprompt.example.com"
+  assert.throws(() => helper.siteOrigin(req), /Invalid public origin/)
+  delete env.MEDPROMPT_PUBLIC_ORIGIN
+  assert.equal(helper.siteOrigin(req), req.nextUrl.origin)
 })
