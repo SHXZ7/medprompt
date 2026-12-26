@@ -3,9 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev --turbopack",
-    "build": "next build",
-    "start": "next start",
+    "dev": "node initiate && next dev --turbopack",
+    "build": "node initiate && next build",
+    "start": "node initiate && next start",
     "lint": "next lint",
     "test:auth": "node --test tests/auth-routes.test.mjs",
     "test:ui": "playwright test"

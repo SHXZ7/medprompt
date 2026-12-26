@@ -10,6 +10,8 @@ from workers import asgi
 from js import fetch
 
 
+import utils.transport
+import utils.session
 app = FastAPI(title="MedPrompt+ AI Health Assistant")
 app.add_middleware(
     CORSMiddleware,

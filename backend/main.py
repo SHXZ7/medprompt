@@ -5,6 +5,8 @@ from routes import tips
 from services.auth_service import ALLOWED_ORIGINS, require_user
 
 
+import utils.transport
+import utils.session
 app = FastAPI(title="MedPrompt+ AI Health Assistant")
 
 # ✅ Fix CORS
